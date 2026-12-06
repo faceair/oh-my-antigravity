@@ -323,7 +323,7 @@ def cmd_start(ns: argparse.Namespace) -> dict[str, Any]:
     if transcript_path:
         history = extract_conversation_history(transcript_path)
         if history:
-            sections.append(f"<conversation_history>\n{history}\n</conversation_history>")
+            sections.append(f'<conversation_history transcript_path="{transcript_path}">\n{history}\n</conversation_history>')
     sections.append(f"<assignment_packet>\n{packet}\n</assignment_packet>")
     full_prompt = "\n\n".join(sections)
 

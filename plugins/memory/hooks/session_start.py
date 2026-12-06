@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -54,6 +55,53 @@ def _mark_injected(memory_root: Path, conversation_id: str | None) -> None:
         state_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     except Exception:
         pass
+
+
+SNAPSHOT_SKIP = {".git", "node_modules", "target", "__pycache__", ".DS_Store", ".venv", "venv", "dist", "build"}
+SNAPSHOT_MAX_ENTRIES = 30
+SNAPSHOT_MAX_GIT_LINES = 15
+
+
+def _build_workspace_snapshot(workspace: str | None) -> str:
+    if not workspace:
+        return ""
+    ws = Path(workspace)
+    if not ws.is_dir() or ws == ws.parent:
+        return ""
+    lines: list[str] = []
+    try:
+        entries: list[str] = []
+        for p in sorted(ws.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
+            if p.name in SNAPSHOT_SKIP:
+                continue
+            entries.append(p.name + ("/" if p.is_dir() else ""))
+            if len(entries) >= SNAPSHOT_MAX_ENTRIES:
+                entries.append("...")
+                break
+        if entries:
+            lines.append("Top-level: " + ", ".join(entries))
+    except OSError:
+        pass
+
+    if (ws / ".git").exists():
+        try:
+            proc = subprocess.run(
+                ["git", "status", "--short", "-b"],
+                cwd=str(ws),
+                capture_output=True,
+                text=True,
+                timeout=0.3,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                git_lines = proc.stdout.strip().splitlines()
+                if len(git_lines) > SNAPSHOT_MAX_GIT_LINES:
+                    extra = len(git_lines) - SNAPSHOT_MAX_GIT_LINES
+                    git_lines = git_lines[:SNAPSHOT_MAX_GIT_LINES] + [f"... (+{extra} more)"]
+                lines.append("Git:\n" + "\n".join(git_lines))
+        except Exception:
+            pass
+    return "\n".join(lines)[:1000]
 
 
 def _read_nonempty(path: Path) -> str:
@@ -163,6 +211,12 @@ def main() -> None:
 
     sections = ["\n".join(header_lines)]
     remaining = TOTAL_CHAR_BUDGET - len(sections[0])
+
+    snapshot_text = _build_workspace_snapshot(workspace)
+    if snapshot_text and remaining > 200:
+        block = f"## Workspace Snapshot\n{snapshot_text}"
+        sections.append(block)
+        remaining -= len(block) + 2
 
     if summary_text and remaining > 200:
         block = f"## Memory Summary\n{summary_text}"

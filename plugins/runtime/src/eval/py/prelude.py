@@ -180,3 +180,122 @@ if "__omp_prelude_loaded__" not in globals():
         globals()["__omp_current_phase__"] = str(title)
         _emit_status("phase", title=str(title))
         return None
+
+    def _head_tail(text: str, limit: int) -> str:
+        if len(text) <= limit:
+            return text
+        if limit <= 64:
+            return text[:limit]
+        head = int(limit * 0.55)
+        tail = limit - head - 40
+        omitted = len(text) - head - tail
+        return f"{text[:head].rstrip()}\n... [{omitted} chars omitted] ...\n{text[-tail:].lstrip()}"
+
+    def rg(
+        queries: str | list[str | dict],
+        path: str | Path = ".",
+        *,
+        glob: str | None = None,
+        max_chars: int = 8000,
+    ) -> str:
+        """Run one or more ripgrep searches concurrently and return a compact <=max_chars summary."""
+        import concurrent.futures as _cf
+        import shutil as _shutil
+        import subprocess as _sp
+
+        items = [queries] if isinstance(queries, (str, dict)) else list(queries)
+        if not items:
+            return ""
+        rg_bin = _shutil.which("rg")
+        per_cap = max(400, max_chars // max(len(items), 1))
+
+        def _one(item: str | dict) -> str:
+            if isinstance(item, str):
+                pat, p, g, extra = item, str(path), glob, []
+            else:
+                pat = str(item["pattern"])
+                p = str(item.get("path", path))
+                g = item.get("glob", glob)
+                extra = list(item.get("flags") or [])
+            if rg_bin:
+                cmd = [rg_bin, "--no-heading", "--line-number", "--color=never"]
+                if g:
+                    cmd.extend(["-g", str(g)])
+                cmd.extend(extra)
+                cmd.extend([pat, p])
+                res = _sp.run(cmd, capture_output=True, text=True, timeout=15)
+                out = (res.stdout or "").strip()
+                if res.returncode not in (0, 1) and not out:
+                    out = f"[rg error {res.returncode}] {(res.stderr or '').strip()}"
+            else:
+                rx = re.compile(pat)
+                hits: list[str] = []
+                root = Path(p)
+                files = [root] if root.is_file() else root.rglob(g or "*")
+                for fp in files:
+                    if not fp.is_file() or ".git" in fp.parts:
+                        continue
+                    try:
+                        for i, line in enumerate(fp.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                            if rx.search(line):
+                                hits.append(f"{fp}:{i}:{line}")
+                                if len(hits) >= 200:
+                                    break
+                    except OSError:
+                        continue
+                    if len(hits) >= 200:
+                        break
+                out = "\n".join(hits)
+            body = _head_tail(out, per_cap) if out else "(no matches)"
+            return f"### rg `{pat}` ({p})\n{body}" if len(items) > 1 else body
+
+        if len(items) == 1:
+            return _head_tail(_one(items[0]), max_chars)
+        with _cf.ThreadPoolExecutor(max_workers=min(len(items), 8)) as pool:
+            parts = list(pool.map(_one, items))
+        return _head_tail("\n\n".join(parts), max_chars)
+
+    def checks(
+        cmds: list[str | list[str]],
+        *,
+        cwd: str | Path | None = None,
+        timeout: float = 60,
+        max_chars: int = 8000,
+    ) -> str:
+        """Run independent shell checks concurrently: 1-line pass summaries, head-tail folded failures."""
+        import concurrent.futures as _cf
+        import subprocess as _sp
+        import time as _time
+
+        if not cmds:
+            return ""
+        work_dir = str(cwd) if cwd is not None else None
+        per_fail_cap = max(800, max_chars // max(len(cmds), 1))
+
+        def _run_one(cmd: str | list[str]) -> str:
+            label = cmd if isinstance(cmd, str) else " ".join(cmd)
+            t0 = _time.monotonic()
+            try:
+                res = _sp.run(
+                    cmd,
+                    shell=isinstance(cmd, str),
+                    cwd=work_dir,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                )
+                dt = _time.monotonic() - t0
+                if res.returncode == 0:
+                    return f"[OK {dt:.1f}s] {label}"
+                combined = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+                return f"[FAIL rc={res.returncode} {dt:.1f}s] {label}\n{_head_tail(combined, per_fail_cap)}"
+            except _sp.TimeoutExpired as exc:
+                dt = _time.monotonic() - t0
+                combined = (str(exc.stdout or "") + "\n" + str(exc.stderr or "")).strip()
+                return f"[TIMEOUT {dt:.1f}s] {label}\n{_head_tail(combined, per_fail_cap)}"
+
+        with _cf.ThreadPoolExecutor(max_workers=min(len(cmds), 8)) as pool:
+            parts = list(pool.map(_run_one, cmds))
+        return _head_tail("\n\n".join(parts), max_chars)
+
+    __omp_register_sync_helpers(rg, checks)  # type: ignore[name-defined]

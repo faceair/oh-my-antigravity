@@ -79,7 +79,7 @@ mkdir -p "$PLUGINS_DIR"
 echo "Installing workflow and memory plugins to $PLUGINS_DIR ..."
 for plugin in workflow memory; do
   mkdir -p "$PLUGINS_DIR/$plugin"
-  rsync -a --delete --exclude='__pycache__' --exclude='*.pyc' --exclude='.DS_Store' \
+  rsync -a --delete --delete-excluded --exclude='__pycache__' --exclude='*.pyc' --exclude='.DS_Store' \
     "$REPO_DIR/plugins/$plugin/" "$PLUGINS_DIR/$plugin/"
   find "$PLUGINS_DIR/$plugin" -name '*.py' -exec chmod +x {} +
 done
@@ -187,8 +187,7 @@ fi
 echo ""
 echo "Notes:"
 echo "  - Plugins load automatically in Antigravity on the next turn."
-echo "  - To customize the Codex reviewer model/effort/binary, edit:"
-echo "      $PLUGINS_DIR/workflow/mcp_config.json"
+echo "  - To customize the Codex reviewer model/effort/binary, export REVIEWER_MODEL / REVIEWER_EFFORT / CODEX_BIN."
 if [[ "$RUNTIME_INSTALLED" -eq 1 && "$WITH_BROWSER_RELAY" -eq 0 ]]; then
   echo "  - To set up the Chrome Relay extension for real-Chrome browser automation, run:"
   echo "      ./install.sh --with-browser-relay"

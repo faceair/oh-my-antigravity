@@ -21,7 +21,7 @@ A self-hosted suite of engineering plugins for [Antigravity](https://antigravity
 flowchart LR
     A["New Session<br/>PreInvocation Hooks"] -->|Project memory + workflow rules| B["Main Agent<br/>workflow + runtime_eval"]
     B -->|Scoped slices + Post-Impl Self-Review| W["Worker Subagent<br/>agents/worker.md"]
-    B -->|Design / Pre-Delivery Gate| C["Read-Only Codex Reviewer<br/>reviewer_start / resume / wait"]
+    B -->|Design / Pre-Delivery Gate| C["Read-Only Codex Reviewer<br/>scripts/reviewer.py (async bg task)"]
     C -->|P0-P1 Findings| B
     B -->|Attempt to Stop| D["Stop Hook 1<br/>Unfinished-Steps Guard"]
     D -->|All Steps Done| E["Stop Hook 2<br/>Auto-Learn Capture Turn"]
@@ -33,7 +33,7 @@ flowchart LR
 
 | Plugin | Components | What It Does |
 | :--- | :--- | :--- |
-| **`workflow`** | Top-level workflow rules hook + `worker` subagent + Read-only Codex Reviewer MCP + Unfinished-steps Stop hook | Enforces first-principles design, post-impl self-review, and minimal-sound verification; invokes an isolated read-only Codex reviewer before major deliveries; blocks premature stops while `update_steps` items remain unfinished. |
+| **`workflow`** | Top-level workflow rules hook + `worker` subagent + Read-only Codex Reviewer CLI + Unfinished-steps Stop hook | Enforces first-principles design, post-impl self-review, and minimal-sound verification; runs isolated read-only Codex reviews as native async background tasks (event-driven wakeup + `manage_task` cancel); blocks premature stops while `update_steps` items remain unfinished. |
 | **`memory`** | Session-start memory injection + Auto-Learn Stop hook + `learn`/`manage_skill` MCP + Maintenance skills | Recalls project architecture, pitfalls, and preferences on turn 1; captures durable lessons and repeatable playbooks after substantive turns; distills and prunes memory offline. |
 | **`runtime`** | Retained Py/JS `eval` kernels + Chrome Relay `browser` prelude + Native desktop `computer` prelude + Lifecycle hook | Keeps variables, imports, and handles alive per conversation; drives real logged-in Chrome tabs without restarting Chrome; automates native desktop apps via OS Accessibility (`AX`), native menus, and screenshots. |
 
@@ -47,8 +47,8 @@ flowchart LR
   - Injected on turn 0 of top-level user sessions only (avoiding prompt bloat inside subagents). Covers first-principles design, empirical probing, clean cutovers, cheapest sound verification, and the reviewer gate.
 - **Scoped Coding Worker (`agents/worker.md`)**
   - Tool-isolated subagent (`read_file`, `edit_file`, `write_file`, `run_command`, `manage_task`, `search_web`) for parallel investigation, file-leased implementation slices, and a dedicated post-impl self-review turn (independent of whether `reviewer` runs).
-- **Independent Read-Only Reviewer MCP (`mcp/reviewer_server.py` + `mcp/reviewer_prompt.md`)**
-  - Zero-dependency Python stdio MCP server exposing `reviewer_start` (batch-native parallel subsystem/risk slices), `reviewer_resume`, `reviewer_wait`, and `reviewer_cancel` — async by default (`wait: false` returns `job_id` immediately; pass `wait: true` for a 120s initial wait slice).
+- **Independent Read-Only Reviewer CLI (`scripts/reviewer.py` + `prompts/reviewer_prompt.md`)**
+  - Zero-dependency Python CLI (`start` / `resume`) launched via Antigravity's native background `run_command(WaitMsBeforeAsync=500)` so reviews run asynchronously without MCP timeouts, automatically wake Main on completion, fan out freely in parallel across subsystem/risk slices, and cancel cleanly via `manage_task(kill)` (with process-group `SIGTERM`/`SIGKILL`).
   - Runs `codex exec -s read-only` with host configs/memories/plugins/hooks disabled and extracts recent raw user turns (`<user_history>`) from `transcript.jsonl` to independently verify intent.
 - **Unfinished-Steps Guard (`hooks/stop_unfinished_steps.py`)**
   - `Stop` hook: when the agent tries to stop while `fullyIdle=true` yet `update_steps` still has `in_progress` or `pending` items, injects a continuation prompt (capped at 2 retries per user turn).
@@ -131,29 +131,16 @@ Start a new Antigravity conversation and ask it to run `runtime_status`. Confirm
 
 ### Optional: Customize the Codex Reviewer
 
-Edit `env` in `~/.gemini/config/plugins/workflow/mcp_config.json`:
+Set optional environment variables in your shell profile (`~/.zshrc` / `~/.bashrc`):
 
-```json
-{
-  "mcpServers": {
-    "reviewer": {
-      "command": "sh",
-      "args": [
-        "-c",
-        "exec python3 \"${PLUGIN_ROOT:-$HOME/.gemini/config/plugins/workflow}/mcp/reviewer_server.py\""
-      ],
-      "env": {
-        "CODEX_BIN": "/path/to/codex",
-        "REVIEWER_MODEL": "gpt-6.2-sol",
-        "REVIEWER_EFFORT": "medium"
-      }
-    }
-  }
-}
+```bash
+export CODEX_BIN="/path/to/codex"        # optional; auto-discovered from PATH
+export REVIEWER_MODEL="gpt-6.2-sol"      # default model
+export REVIEWER_EFFORT="medium"          # low | medium | high | xhigh | max
 ```
 
 > [!TIP]
-> Set `REVIEWER_MODEL` to a model supported by your local Codex CLI. If you do not use Codex, remove `plugins/workflow/mcp_config.json` or disable `workflow_reviewer` in MCP settings.
+> Set `REVIEWER_MODEL` to a model supported by your local Codex CLI.
 
 ---
 
@@ -163,7 +150,7 @@ Most capabilities activate **automatically**:
 
 - **Engineering & Reviews (`workflow`)**
   - Open any project: workflow rules guide design, parallel `worker` delegation, post-impl self-review, and verification.
-  - Use `reviewer_start(tasks=[{mode="design", ...}])` for architecture trade-offs, `reviewer_start` + `reviewer_wait` / `reviewer_resume` before shipping multi-file/high-risk changes, and `reviewer_start(tasks=[{mode="triage", ...}])` when stuck on a bug.
+  - Use `reviewer.py start --mode design` for architecture trade-offs, parallel background `reviewer.py start` + `resume` before shipping multi-file/high-risk changes, and `--mode triage` when stuck on a bug.
 - **Memory & Skills (`memory`)**
   - Turn 1 automatically injects project summary, global preferences, and recent `learned.md` lessons; substantive turns trigger Auto-Learn on stop.
   - Explicitly say *"Remember this quirk in project memory"* (`learn`), *"Remember globally that..."* (`learn(scope="global")`), or *"Turn this runbook into a skill"* (`manage_skill`).
@@ -213,18 +200,17 @@ Type `/automation` in Antigravity to create each schedule interactively, pointin
 │   ├── memory-consolidate.sidecar.json
 │   └── skills-maintain.sidecar.json
 └── plugins/
-    ├── workflow/                             # Engineering rules hook + worker agent + Codex reviewer + stop guard
+    ├── workflow/                             # Engineering rules hook + worker agent + Codex reviewer CLI + stop guard
     │   ├── plugin.json
     │   ├── hooks.json
-    │   ├── mcp_config.json
     │   ├── agents/worker.md
-    │   ├── prompts/workflow_rules.md
+    │   ├── prompts/
+    │   │   ├── workflow_rules.md
+    │   │   └── reviewer_prompt.md
     │   ├── hooks/
     │   │   ├── inject_workflow.py
     │   │   └── stop_unfinished_steps.py
-    │   └── mcp/
-    │       ├── reviewer_server.py
-    │       └── reviewer_prompt.md
+    │   └── scripts/reviewer.py
     ├── memory/                               # Memory injection + Auto-Learn + offline consolidation & skill hygiene
     │   ├── plugin.json
     │   ├── hooks.json

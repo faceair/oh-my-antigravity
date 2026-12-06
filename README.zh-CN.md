@@ -21,7 +21,7 @@
 flowchart LR
     A["新会话开始<br/>PreInvocation Hooks"] -->|注入项目记忆 + 工程规范| B["主 Agent<br/>workflow + runtime_eval"]
     B -->|并发分片 + 自审| W["Worker 子 Agent<br/>agents/worker.md"]
-    B -->|设计评审 / 交付前门禁| C["独立只读 Codex Reviewer<br/>reviewer_start / resume / wait"]
+    B -->|设计评审 / 交付前门禁| C["独立只读 Codex Reviewer<br/>scripts/reviewer.py（原生后台任务）"]
     C -->|P0-P1 缺陷反馈| B
     B -->|尝试结束时| D["Stop Hook 1<br/>未完成清单防早停"]
     D -->|步骤全清后| E["Stop Hook 2<br/>Auto-Learn 自动捕获"]
@@ -47,8 +47,8 @@ flowchart LR
   - 仅在顶层用户会话首轮（`invocationNum == 0`）注入，避免重复注入子 Agent。覆盖第一性原理设计、实证探针、彻底切换、最小充分验证与 Reviewer 门禁。
 - **独立编码子 Agent（`agents/worker.md`）**
   - 严格隔离工具权限（`read_file`、`edit_file`、`write_file`、`run_command`、`manage_task`、`search_web`），用于并发调研、按文件租约并行实现，以及实现后的独立自审回合（Post-Impl Self-Review，独立于是否触发 `reviewer`）。
-- **独立只读 Reviewer MCP（`mcp/reviewer_server.py` + `mcp/reviewer_prompt.md`）**
-  - 零第三方依赖的 Python stdio MCP 服务，暴露 `reviewer_start`（原生 batch 并行多子系统/风险维度）、`reviewer_resume`、`reviewer_wait` 与 `reviewer_cancel`——默认纯异步（`wait: false` 立刻返回 `job_id`，传入 `wait: true` 可在首次调用直接等待最多 120s）。
+- **独立只读 Reviewer CLI（`scripts/reviewer.py` + `prompts/reviewer_prompt.md`）**
+  - 零第三方依赖的 Python CLI（`start` / `resume`），通过 Antigravity 原生后台任务 `run_command(WaitMsBeforeAsync=500)` 异步拉起：无 3 分钟 MCP 超时限制、结束自动事件唤醒主线程、可按子系统/风险维度自由多开并发，并直接复用 `manage_task(kill)` 干净终止 `codex` 进程组。
   - 通过 `codex exec -s read-only` 运行，关闭 Codex 宿主配置/记忆/插件/hooks，并直接从 `transcript.jsonl` 提取最近用户原始发言（`<user_history>`）核对真实意图。
 - **防早停守卫（`hooks/stop_unfinished_steps.py`）**
   - `Stop` Hook：当 `fullyIdle=true` 但 `update_steps` 清单仍有 `in_progress` 或 `pending` 项时，注入继续指令（单回合上限 2 次）。
@@ -131,29 +131,16 @@ cd oh-my-antigravity
 
 ### 可选：自定义 Codex Reviewer
 
-编辑 `~/.gemini/config/plugins/workflow/mcp_config.json` 中的 `env` 字段：
+在 shell 配置（`~/.zshrc` / `~/.bashrc`）中按需设置环境变量：
 
-```json
-{
-  "mcpServers": {
-    "reviewer": {
-      "command": "sh",
-      "args": [
-        "-c",
-        "exec python3 \"${PLUGIN_ROOT:-$HOME/.gemini/config/plugins/workflow}/mcp/reviewer_server.py\""
-      ],
-      "env": {
-        "CODEX_BIN": "/path/to/codex",
-        "REVIEWER_MODEL": "gpt-6.2-sol",
-        "REVIEWER_EFFORT": "medium"
-      }
-    }
-  }
-}
+```bash
+export CODEX_BIN="/path/to/codex"        # 可选，默认自动从 PATH 查找
+export REVIEWER_MODEL="gpt-6.2-sol"      # 默认模型
+export REVIEWER_EFFORT="medium"          # low | medium | high | xhigh | max
 ```
 
 > [!TIP]
-> 请将 `REVIEWER_MODEL` 改为你本地 Codex CLI 支持的模型名。如不使用 Reviewer，可删除 `plugins/workflow/mcp_config.json` 或在 MCP 设置中关闭 `workflow_reviewer`。
+> 请将 `REVIEWER_MODEL` 改为你本地 Codex CLI 支持的模型名。
 
 ---
 
@@ -163,7 +150,7 @@ cd oh-my-antigravity
 
 - **工程开发与审查（`workflow`）**
   - 进入任意项目对话，工程规则自动约束设计与验证；复杂任务由主 Agent 委派 `worker` 并行实现并自审。
-  - 方案对比用 `reviewer_start`（`mode="design"`），多文件重构或高风险改动交付前自动跑 `reviewer_start` + `reviewer_wait` / `reviewer_resume`，疑难 Bug 用 `mode="triage"`。
+  - 方案对比用 `reviewer.py start --mode design`，多文件重构或高风险改动交付前并发后台跑 `reviewer.py start` + `resume`，疑难 Bug 用 `--mode triage`。
 - **记忆与技能沉淀（`memory`）**
   - 首轮自动注入项目历史摘要、全局偏好与 `learned.md`；实质性回合结束自动触发 Auto-Learn。
   - 也可随时显式指令：*"把这条坑记到项目记忆里"*（`learn`）、*"记住我全局偏好..."*（`learn(scope="global")`）、*"把刚才的流程沉淀成 skill"*（`manage_skill`）。
@@ -213,18 +200,17 @@ cd oh-my-antigravity
 │   ├── memory-consolidate.sidecar.json
 │   └── skills-maintain.sidecar.json
 └── plugins/
-    ├── workflow/                             # 工程规则 Hook + worker 子 Agent + 只读 Codex Reviewer + 防早停
+    ├── workflow/                             # 工程规则 Hook + worker 子 Agent + 只读 Codex Reviewer CLI + 防早停
     │   ├── plugin.json
     │   ├── hooks.json
-    │   ├── mcp_config.json
     │   ├── agents/worker.md
-    │   ├── prompts/workflow_rules.md
+    │   ├── prompts/
+    │   │   ├── workflow_rules.md
+    │   │   └── reviewer_prompt.md
     │   ├── hooks/
     │   │   ├── inject_workflow.py
     │   │   └── stop_unfinished_steps.py
-    │   └── mcp/
-    │       ├── reviewer_server.py
-    │       └── reviewer_prompt.md
+    │   └── scripts/reviewer.py
     ├── memory/                               # 项目记忆注入 + Auto-Learn + 离线整理与技能治理
     │   ├── plugin.json
     │   ├── hooks.json

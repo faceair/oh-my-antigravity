@@ -1,246 +1,181 @@
+<div align="center">
+
 # oh-my-antigravity
 
-[English](./README.md) | **简体中文**
+### **Make Antigravity Great Again.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+*把其他顶尖 Coding Agent 引以为傲的能力——以及它们还没有的杀手锏——一次性装进 [Antigravity](https://antigravity.google)。*
 
-一套面向 [Antigravity](https://antigravity.google) 的自建工程插件组合，将其武装为有规范、有记忆、可操作真实浏览器与原生桌面的完整开发环境：
+[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](./LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-38BDF8?style=flat-square)](#快速开始)
+[![Plugins](https://img.shields.io/badge/Suite-Memory%20%C2%B7%20Runtime%20%C2%B7%20Workflow-FACC15?style=flat-square)](#四大核心能力)
 
-- **`workflow`** — 第一性原理工程规范、作用域隔离的 `worker` 子 Agent、独立只读 Codex 审查器与防早停守卫。
-- **`memory`** — 跨会话项目记忆自动注入、回合末 Auto-Learn 捕获，以及定期记忆蒸馏与技能治理。
-- **`runtime`** — 按需后台守护进程 + `agy-eval` CLI，提供常驻 Python/JS 内核（内置 `rg()`/`checks()`）、真实 Chrome Relay 浏览器自动化与原生桌面控制（主 Agent 与 `worker` 子 Agent 通用）。
+[English](./README.md) · **简体中文** · [四大能力](#四大核心能力) · [方案对比](#为什么-agy-eval-比基于-mcp-的浏览器与桌面方案更强) · [快速开始](#快速开始) · [可选配置](#可选配置与自动维护)
 
-> [!NOTE]
-> 本仓库仅包含插件代码、安装脚本与定时任务模板，**不携带任何个人记忆数据 (`~/.gemini/memory`) 或技能 (`~/.agents/skills`)**，开箱即用、从零积累你自己的知识库。
+</div>
+
+<br />
+
+原生 Antigravity 每次新开对话都在“失忆”，跑脚本只能靠一次性临时命令，看网页只能开没登录的无痕沙箱，写完代码还自己给自己判卷。
+
+装上 **`oh-my-antigravity`**，这四块短板一次补齐。
 
 ---
 
-## 一、整体架构与闭环
+## 四大核心能力
 
-```mermaid
-flowchart LR
-    A["新会话开始<br/>PreInvocation Hooks"] -->|注入项目记忆 + 工程与运行规范| B["主 Agent<br/>workflow + agy-eval"]
-    B -->|并发分片 + 自审| W["Worker 子 Agent<br/>agents/worker.md"]
-    B -->|设计评审 / 交付前门禁| C["独立只读 Codex Reviewer<br/>scripts/reviewer.py（原生后台任务）"]
-    C -->|P0-P1 缺陷反馈| B
-    B -->|尝试结束时| D["Stop Hook 1<br/>未完成清单防早停"]
-    D -->|步骤全清后| E["Stop Hook 2<br/>Auto-Learn 自动捕获"]
-    E -->|事实与约定| F["~/.gemini/memory/<br/>learned.md & global"]
-    E -->|可复用流程 playbook| G["分层技能目录<br/>.agents/skills 与 ~/.agents/skills"]
-    H["定时任务 1 (每日)<br/>Memory Consolidate"] -->|双阶段蒸馏 + 清理失效项目| F
-    I["定时任务 2 (每周)<br/>Skills Maintain"] -->|测开销 + 合并碎片 + 清空壳| G
+### 🧠 1. 真正会进化、还会自己做家务的 Memory
+Claude Code、Cursor 都有记忆了，我们的记忆系统不仅全自动，而且**越用越干净，绝不会堆成垃圾场**：
+- **开局即懂你**：打开任意项目，自动唤醒这个仓库的架构脉络、历史踩坑记录、当前分支脏文件以及你的个人偏好，不用每次重讲背景。
+- **无感自动吸收（Auto-Learn）**：刚排完一个隐蔽 Bug 或踩通一套部署流程？对话结束时自动提炼关键经验落盘，零手动维护成本。
+- **夜间自动蒸馏**：别的记忆插件只会无限往里塞流水账；我们的后台定时任务每天凌晨自动把零散对话浓缩成精炼的项目知识库，并顺手清掉已删除的项目。
+- **技能按项目生长**：沉淀下来的操作手册自动收进对应项目的 `.agents/skills/`（全局只留真正跨项目通用的能力），每周自动合并碎片技能，且绝不触碰你手写或安装的第三方技能。
+
+---
+
+### ⚡ 2. `agy-eval`：不断电的代码大脑 + 已登录的真实 Chrome + 隐身桌面双手
+告别一轮轮跑临时脚本、重读大文件。主 Agent 和所有子 Agent 都能直接调用**跨轮次常驻的 Python & JS 运行时**：
+- **大幅省 Tool Call、省 Token 额度**：普通 Agent 查几个关键字、跑几项检查要连发 5–10 轮工具调用（每一轮都要把整场长对话历史重新算一遍 Token，又慢又烧额度）；`agy-eval` 把多步搜索、并发检查、多机命令和数据过滤合并进 **1 次调用**，并自动头尾折叠长日志（`≤8 KB`），不让废话撑爆上下文。
+- **数据常驻内存，随问随算**：几百 MB 的日志、JSON/CSV、SQLite 数据库读进内存一次，后续对话直接接着过滤、算指标，秒级响应。
+- **自带运维与研发瑞士军刀**：开箱内置多机并发 `ssh(["ser", "airlab"], "...")`、并发代码搜索 `rg()`、并发构建测试 `checks()`（自动折叠长报错）、`sh()` 与 `http()`，一行代码同时巡检多台服务器或跑完全套检查。
+- **直接操控你「已登录」的真实 Chrome**：不用重启浏览器、不用重新扫码过 2FA，直接在日常 Chrome 后台静默开标签页操作内网后台或云控制台。
+- **macOS 后台「不抢鼠标」操控桌面 App**：你在前台正常写代码、聊微信，Agent 在后台通过系统无障碍树（AX）、原生菜单栏和截图自动点测 iOS 模拟器、Flutter/Electron 桌面端或系统软件——**不抢光标、不切焦点**。
+
+```python
+# agy-eval py：变量跨轮次常驻内存，多机并发 SSH 与检查 1 次调用搞定
+rows = [json.loads(line) for line in open("trace.jsonl")]     # 留在内存，下轮直接接着查
+print(ssh(["prod-1", "prod-2"], "uptime && df -h /"))         # 多机并发 SSH
+print(checks(["go vet ./...", "go test ./internal/..."]))     # 并发跑检查，自动折叠噪音
 ```
 
-| 插件 | 核心组件 | 解决的问题 |
+```javascript
+// agy-eval js：同一段代码里操控已登录真实 Chrome + 后台 macOS 原生应用（1 次调用顶 8 轮 MCP）
+const tab = await browser.open({ name: "ops", url: "https://dash.internal/deploys" });
+const status = await tab.evaluate(() => document.querySelector(".build-badge")?.textContent);
+
+const { window: sim } = await computer.apps.open("Simulator"); // 全程后台执行，不抢鼠标和焦点
+await sim.menu.select(["Device", "Shake"]);                    // 直调系统原生菜单栏，告别盲猜像素
+const axTree = await sim.ax({ maxDepth: 4 });                  // 读取带 [ref=eN] 的无障碍语义树
+return { status, axTree };
+```
+
+#### 为什么 `agy-eval` 比基于 MCP 的浏览器与桌面方案更强？
+
+| 对比方案 | 实际使用体验痛点 | `agy-eval` 赢在哪里 |
 | :--- | :--- | :--- |
-| **`workflow`** | 顶层工程规则 Hook + `worker` 子 Agent + 只读 Codex Reviewer MCP + 防早停 Hook | 约束第一性原理设计与最小充分验证；子 Agent 改完代码独立自审，重大改动前再过只读 Codex 门禁；清单未清时阻止提前结束。 |
-| **`memory`** | 首轮记忆注入 + 回合末 Auto-Learn + `learn`/`manage_skill` MCP + 离线维护技能 | 首轮自动回忆项目架构、踩坑记录与偏好；复杂任务结束后自动提炼长期经验与 playbook；离线定期蒸馏去噪。 |
-| **`runtime`** | 常驻 Py/JS `eval` 内核 + Chrome Relay (`browser`) + 原生桌面控制 (`computer`) + 生命周期 Hook | 按对话保留内存变量与句柄；免重启接管已登录的真实 Chrome 标签页；通过系统无障碍树（AX）、原生菜单栏与截图操控桌面应用。 |
+| **Playwright MCP / Chrome DevTools MCP / 内置无痕 `browser`** | 要么拉起**未登录的空白隔离浏览器**（碰到公司 SSO/2FA 直接卡死），要么拆成 `click`、`fill`、`snapshot` 十几个 MCP 工具——**每点一下按钮就要等一轮模型思考（6–8s）**，填个表跑一分钟，工具定义还常驻挤占上下文。 | 直接连你**已登录的真实 Chrome**，在**一段 JS 代码里（`tab.run()`）把打开后台页、等待、填表、点击、抓数据一气呵成**，几秒跑完，且零 MCP 工具 Schema 占用。 |
+| **Cua Driver（`cua-driver` MCP，Google AI Studio 推荐方案）/ Anthropic Computer Use** | 同样是“截张图 → 等一轮模型 → 点一下 → 再等一轮”的慢速回合制；需额外安装常驻 `CuaDriver.app` 守护应用，遇到 Electron/Qt 自绘界面无障碍树残缺时只能盲猜坐标。 | **代码级连续编排多步桌面动作**；独有**原生菜单栏直调（`win.menu.select()`）**绕过残缺自绘 UI；还能在同一代码块里直接跟本地文件、SQLite、真实 Chrome 联动，无需额外装独立 `.app`。 |
+| **静态批处理 MCP（如 `agy-fast`）** | 写死 5 个固定 JSON 工具（每会话固定多吃 ~3K schema tokens），无法跨轮次保留内存数据。 | 图灵完备的常驻 Python/JS REPL，自带 `rg()`/`checks()`/`ssh()`/`http()` 与内存变量保留——**1 次调用顶 5–10 次工具往返，既省轮次又省 Token，且零新增 MCP 工具**。 |
 
 ---
 
-## 二、三大插件详解
+### 🛡️ 3. 极速并行子代理调度 + 减法自检 + 异构 Codex 独立审查
 
-### 1. `workflow`（Workflow & Reviewer）
+#### 我们的调度与双重把关是怎么运作的？
+1. **按文件租约无阻塞并发**：主模型拆清互不冲突的文件边界后，一次性并发派出多个极简 `flash` `worker` 同时施工（执行并行度与 git 提交解耦，绝不互相等）。
+2. **主控驱动的「减法自检」（Post-Impl Self-Review）**：`worker` 第一回合只专注写完代码跑通测试；汇报后，主模型会单独发一条复审消息，强制 `worker` 对照自己的 `git diff` 做减法自检——拍平单次包装函数、收拢散落状态、删掉死代码与假测试。
+3. **跨模型异步独立裁判（`agy-reviewer`）**：在交付关键改动前，主模型通过原生后台任务并行拉起 `agy-reviewer`（跑完自动事件唤醒主线程，零轮询等待）：
+   - 底层调用只读沙箱模式的 **OpenAI Codex**（⚠️ **需要你自己额外安装并登录 `codex` CLI**），用**完全不同的模型家族**打破同模型自审的思维盲区；
+   - 自动读取并脱水你们的真实聊天记录（防止主模型转述需求时“报喜不报忧”），同时由主模型把关最终裁决，主动挡掉吹毛求疵的“过度防御”建议。
 
-- **顶层工程规则（`hooks/inject_workflow.py` + `prompts/workflow_rules.md`）**
-  - 仅在顶层用户会话首轮（`invocationNum == 0`）注入，避免重复注入子 Agent。覆盖第一性原理设计、实证探针、彻底切换、最小充分验证与 Reviewer 门禁。
-- **独立编码子 Agent（`agents/worker.md`）**
-  - 严格隔离工具权限（`read_file`、`edit_file`、`write_file`、`run_command`、`manage_task`、`search_web`），用于并发调研、按文件租约并行实现，以及实现后的独立自审回合（Post-Impl Self-Review，独立于是否触发 `reviewer`）。
-- **独立只读 Reviewer CLI（`agy-reviewer` → `scripts/reviewer.py` + `prompts/reviewer_prompt.md`）**
-  - 零第三方依赖 CLI，安装时自动软链到 `~/.local/bin/agy-reviewer`（零必填参数：stdin 传入内容，`-r <session_id>` 续接），通过 Antigravity 原生后台任务 `run_command(WaitMsBeforeAsync=500)` 异步拉起：无 3 分钟 MCP 超时限制、结束自动事件唤醒主线程、可自由并行多开，并直接复用 `manage_task(kill)` 干净终止 `codex` 进程组。
-  - 通过 `codex exec -s read-only` 运行，关闭 Codex 宿主配置/记忆/插件/hooks，并直接从 `transcript.jsonl` 提取最近用户原始发言（`<user_history>`）核对真实意图。
-- **防早停守卫（`hooks/stop_unfinished_steps.py`）**
-  - `Stop` Hook：当 `fullyIdle=true` 但 `update_steps` 清单仍有 `in_progress` 或 `pending` 项时，注入继续指令（单回合上限 2 次）。
+#### 跟 Antigravity 自带的 `/swarm` 和默认 Orchestrator 有什么区别？
 
-### 2. `memory`（Memory & Auto-Learn）
-
-- **会话首轮注入（`hooks/session_start.py`）**
-  - 顶层会话首轮触发，按 Git 根目录解析项目记忆目录（`~/.gemini/memory/projects/<project>/`），在约 5,000 tokens（18,000 字符）预算内注入 `memory_summary.md`（若无则截断 `MEMORY.md`）、`global/MEMORY.md` 和倒序的 `learned.md`，并记录会话到 `state/sessions.jsonl`。
-- **Auto-Learn 自动捕获（`hooks/stop_autolearn.py`）**
-  - 实质性回合结束时（默认有效工具调用 `>= 5`、本轮未调过 `learn`/`manage_skill`、无未完成步骤）触发简短捕获回合，由 Agent 保存有价值的长期信号或直接回复 `No new memory.` 结束。
-  - 支持环境变量：`AUTOLEARN_AUTO_CONTINUE=false` 关闭、`AUTOLEARN_MIN_TOOL_CALLS=5` 调阈值。
-- **记忆与技能存储 MCP（`mcp/memory_server.py`）**
-  - `learn`：向项目 `learned.md` 或全局 `MEMORY.md` 原子写入单行精炼条目（倒序、去重、正则脱敏秘钥、上限 100 条）。
-  - `manage_skill`：按 `scope='project'`（默认，写到 `<workspace>/.agents/skills/`）或 `scope='global'`（写到 `~/.agents/skills/`）执行 `create` / `update` / `delete` / `list`，含路径穿越防护、秘钥脱敏与 64 KB 体积上限。
-- **内置维护技能（`skills/memory-consolidate`、`skills/skills-maintain`）**
-  - 双阶段离线记忆蒸馏（**绝不覆盖 `learned.md`**）与技能瘦身合并。
-
-### 3. `runtime`（Eval、Browser Relay 与原生桌面控制 — `agy-eval` CLI + 按需守护进程）
-
-- **常驻双语言 `eval` 内核（`scripts/eval_cli.py` → `~/.local/bin/agy-eval` + `src/daemon.ts` + `src/eval/`）**
-  - `agy-eval` 首次调用自动拉起本地后台守护进程（`~/.gemini/omp-runtime/runtime.sock`），空闲 30 分钟自动回收会话并退出；按 `ANTIGRAVITY_CONVERSATION_ID` 隔离保留 **Python（`py`，常驻 `asyncio` 子进程）** 与 **JS（`js`，Bun Worker VM）** 内核，内置 `read`/`write`/`rg`/`checks`/`env`，主 Agent 与 `worker` 子 Agent 用法完全一致。
-  - Python 自动按 `VIRTUAL_ENV` → 项目 `.venv`/`venv` → 托管 venv → 系统 `python3` 解析环境（无 pip 时回退 `uv pip`），且工作目录严格等于当前工作区；JS 暴露 `cwd()` 与异步 `read()`/`write()` 以可靠访问工作区路径。
-- **`browser` Prelude（`src/browser/` + `browser-relay-extension/`）**
-  - 独立打包 MV3 Chrome 扩展与 Native Messaging 桥接，免重启驱动你已登录的真实 Chrome 标签页（`browser.open`、`observe`、`ariaSnapshot`、`evaluate`、CSS 像素截图、`tab.run`）；常规无状态网页预览仍交由 Antigravity 内置 `browser` subagent。
-- **`computer` Prelude（`src/computer/` + `native/`）**
-  - 独立 Rust N-API 原生扩展（`omp-desktop-natives`）：集成 `ScreenCaptureKit` 截图、macOS `SkyLight` 后台不抢焦点输入、`AXUIElement` 无障碍树（`[ref=eN]`）、原生菜单栏读写（`win.menu.items()`/`select()`）、按模型自动限幅防坐标漂移（Claude/auto 自动限幅 `1280×896`）与进程崩溃防卡键保护。
-- **生命周期 Hook（`hooks/lifecycle.py`）**
-  - 在 `PreInvocation` / `PreToolUse` 自动强制绑定 `conversationId`/`cwd`/`modelName` 实现多会话隔离，并在 `Stop` 时释放屏幕防休眠锁与桌面控制租约。
+| 维度 | Antigravity 自带 `/swarm` | 默认子代理 / `run_workflow` | `oh-my-antigravity` (`workflow`) |
+| :--- | :--- | :--- | :--- |
+| **启动与沟通成本** | **重型公共留言板模式**：需专门进 `/swarm`、配 Coordinator 和 Monitor，多个 Agent 围着留言板发帖盖楼——适合大型开放式探索，日常写代码太重太慢。 | 临时派 `self` 子代理（背着主模型全套臃肿规则，缓存命中差），或每次手写一次性编排脚本。 | **日常对话零门槛直出**：任何普通会话直接并发派发精简 `flash` `worker`（高缓存命中率，且照样能调 `agy-eval`）。 |
+| **质量与审查机制** | 同一模型池里的 Agent 互相讨论。 | 写完即交差，同一个模型自己审自己（同源盲区，容易互相放水或堆砌防御代码）。 | **两道独立关卡**：先强制子代理做**减法自检**，再拉起外部异构 **Codex 交叉审查** + 主模型反过度防御分诊。 |
+| **推进速度** | 留言板回合制往返。 | 常被拆成串行批次互相等。 | **依赖图（DAG）最大化并发**：无依赖切片全开，后台审查完自动事件唤醒主线程。 |
 
 ---
 
-## 三、安装与配置
+### 🪶 4. 装上就忘掉它的存在
+全本地运行（整套插件只用 `memory_store` 1 个轻量 MCP）。`agy-eval` 守护进程在首次调用时毫秒级按需拉起，空闲 30 分钟后**自动释放内存并彻底退出**，不用时后台零残留。
 
-### 前置依赖
+---
 
-1. **Antigravity**（支持 `~/.gemini/config/plugins/` 插件与 `sidecars/` 定时自动化）。
-2. **Python 3.9+**（所有 Hook 与基础 MCP 仅使用标准库）。
-3. **Bun + Rust (`cargo`)**（仅编译安装 `runtime` 需要；缺失或传入 `--skip-runtime` 时会自动跳过）。
-4. **Codex CLI**（仅 `workflow` Reviewer MCP 需要）：安装并完成 `codex` 登录认证（自动查找 `PATH`、`~/.local/bin/codex`、`/opt/homebrew/bin/codex`）。
-
-### 快速安装
+## 快速开始
 
 ```bash
 git clone https://github.com/faceair/oh-my-antigravity.git
 cd oh-my-antigravity
 
-# 安装全部插件（workflow / memory / runtime）
+# 一键安装全部插件（workflow / memory / runtime）
 ./install.sh
 
-# 同时部署 Chrome Relay 扩展并注册 Native Messaging Host
-./install.sh --with-browser-relay
-
-# 同时安装两个定时自动化任务模板（可用 --tz 指定 IANA 时区）
-./install.sh --with-automations --tz Asia/Shanghai
+# 可选：同时部署真实 Chrome 扩展与每日/每周自动整理任务
+./install.sh --with-browser-relay --with-automations --tz Asia/Shanghai
 ```
 
-安装完成后插件位于 `~/.gemini/config/plugins/`，下一轮对话自动生效。可在 Antigravity 的 **Customizations** 页面分别查看或开关 `workflow`、`memory`、`runtime`。
+> **前置要求：**
+> - **Python 3.9+** — 仅用标准库即可运行 `workflow` 与 `memory`（不装运行时可传 `./install.sh --skip-runtime`）。
+> - **[Bun](https://bun.sh) + [Rust](https://rustup.rs)** — 用于编译安装 `runtime`（`agy-eval`、Chrome Relay 与 macOS 桌面扩展）。
+> - **[Codex CLI](https://github.com/openai/codex)** *(可选，需用户自行配置)* — 如需使用 `agy-reviewer` 跨模型审查，需自行安装并完成登录（`npm i -g @openai/codex && codex login`）。
 
-### `runtime` 首次上手配置
-
-#### 1. 加载 Chrome Relay 扩展（使用 `browser` 必需）
-
-执行 `./install.sh --with-browser-relay` 后：
-1. 在日常使用的 Chrome 中打开 `chrome://extensions`，开启右上角 **开发者模式**。
-2. 点击 **加载已解压的扩展程序**，选择 `~/.gemini/omp-runtime/browser-relay/extension`。
-
-#### 2. 授予 macOS 桌面权限（使用 `computer` 必需）
-
-打开 **系统设置 → 隐私与安全性**，为 **Antigravity** 开启以下两项权限：
-1. **屏幕录制与系统音频录制** — 勾选 Antigravity。
-2. **辅助功能** — 列表默认不会自动出现 Antigravity，请点击左下角 **`+`** 手动选中 `/Applications/Antigravity.app` 添加并打开开关。
-3. **完全退出并重启 Antigravity（`Cmd + Q`）** — macOS TCC 会缓存辅助功能状态，必须重启主程序后 `axPermission` 才会刷新生效。
-
-#### 3. 安装自检
-
-在终端或 Antigravity 对话中执行 `agy-eval status`，确认以下三项均正常：
-- `runtimes.js.available: true` 且 `runtimes.py.available: true`
-- `browser.relayEndpoints[0].ready: true`（Chrome 已打开且扩展已加载）
-- `computer.capabilities` 中 `capturePermission`、`inputPermission`、`axPermission` 全部为 `"granted"`
-
-### 可选：自定义 Codex Reviewer
-
-在 shell 配置（`~/.zshrc` / `~/.bashrc`）中按需设置环境变量：
-
+一行命令检查就绪状态：
 ```bash
-export CODEX_BIN="/path/to/codex"        # 可选，默认自动从 PATH 查找
-export REVIEWER_MODEL="gpt-6.2-sol"      # 默认模型
-export REVIEWER_EFFORT="medium"          # low | medium | high | xhigh | max
+agy-eval status
 ```
 
-> [!TIP]
-> 请将 `REVIEWER_MODEL` 改为你本地 Codex CLI 支持的模型名。
+---
+
+## 整体协同流程
+
+```mermaid
+flowchart LR
+    A["打开任意项目<br/>自动唤醒项目记忆与仓库状态"] --> B["主 Agent"]
+    B -->|1. 按文件租约全并发派发| W["轻量 Flash Worker + agy-eval"]
+    W -->|2. 主控强制减法自检| B
+    B -->|3. 后台异步异构把关| C["agy-reviewer (需自配 Codex CLI)"]
+    B -->|操作真实 Chrome 与后台桌面应用| R["agy-eval 常驻运行时"]
+    B -->|任务收工| M["自动沉淀经验与项目专属技能"]
+    S["夜间蒸馏 / 每周瘦身"] -->|越用越精炼| M
+```
 
 ---
 
-## 四、日常使用
+## 可选配置与自动维护
 
-安装后绝大多数能力均**无感自动运行**：
+<details>
+<summary><b>1. 连接你的真实 Chrome（使用 <code>browser</code> 自动化时）</b></summary>
 
-- **工程开发与审查（`workflow`）**
-  - 进入任意项目对话，工程规则自动约束设计与验证；复杂任务由主 Agent 委派 `worker` 并行实现并自审。
-  - 方案对比用 `agy-reviewer -m design`，多文件重构或高风险改动交付前并发后台跑 `agy-reviewer` + `-r <session_id>`，疑难 Bug 用 `-m triage`。
-- **记忆与技能沉淀（`memory`）**
-  - 首轮自动注入项目历史摘要、全局偏好与 `learned.md`；实质性回合结束自动触发 Auto-Learn。
-  - 也可随时显式指令：*"把这条坑记到项目记忆里"*（`learn`）、*"记住我全局偏好..."*（`learn(scope="global")`）、*"把刚才的流程沉淀成 skill"*（`manage_skill`）。
-- **常驻脚本、真实浏览器与桌面操控（`runtime`）**
-  - **Python `agy-eval py`**：大日志/CSV/JSON/SQLite/二进制分析、并发 `rg()`/`checks()` 与跨文件批处理，变量常驻内存免重复读盘（长计算传 `-t 0` 并用后台 `run_command` 跑）。
-  - **JS `eval` + `browser`**：在独立后台标签页中操作已登录的真实 Chrome 页面（`await browser.open({ name, url })`）。
-  - **JS `eval` + `computer`**：通过无障碍树、原生菜单栏（`win.menu.select`）与截图操作 macOS 原生应用。
+1. 运行 `./install.sh --with-browser-relay`。
+2. 在 Chrome 打开 `chrome://extensions`，开启右上角**开发者模式**。
+3. 点击**加载已解压的扩展程序**，选择 `~/.gemini/omp-runtime/browser-relay/extension`。
 
----
+</details>
 
-## 五、定时自动化任务（Scheduled Automations）
+<details>
+<summary><b>2. 开启 macOS 后台桌面控制权限（使用 <code>computer</code> 自动化时）</b></summary>
 
-为保持长期记忆精炼、避免自动技能碎片化，建议开启两个定时后台任务（Sidecar Schedule）：
+1. 打开 **系统设置 → 隐私与安全性**。
+2. 在 **录屏与系统录音** 和 **辅助功能** 中开启 **Antigravity**（若列表中没有，点左下角 `+` 添加 `/Applications/Antigravity.app`）。
+3. **彻底退出并重启一次 Antigravity（`Cmd + Q`）** 让权限生效。
 
-| 任务名称 | 默认周期 | 作用 |
-| :--- | :--- | :--- |
-| **Memory Consolidate** | 每日 `03:00` | 双阶段蒸馏未处理会话（空闲 `>= 1h`）到 `MEMORY.md` 和 `memory_summary.md`，清理 `/tmp` 或已删项目，**绝不覆盖 `learned.md`**。 |
-| **Skills Maintain** | 每周日 `04:00` | 统计 `~/.agents/skills` token 开销，清理空壳，下沉或清理项目专属技能，合并同主题碎片簇（保留率 `>= 50%`）。 |
+</details>
 
-### 方式 A：脚本一键生成（推荐）
+<details>
+<summary><b>3. 配置 Codex CLI（使用 <code>agy-reviewer</code> 异构审查时必需）</b></summary>
 
+`agy-reviewer` 依赖你本机自行安装并认证的 OpenAI Codex CLI（以 `codex exec -s read-only` 只读隔离运行）。如需修改默认模型或推理档位，可在 `~/.zshrc` / `~/.bashrc` 中配置：
 ```bash
-./install.sh --with-automations --tz Asia/Shanghai
+export REVIEWER_MODEL="gpt-6.2-sol"   # 改为你本地 Codex 账号支持的模型名
+export REVIEWER_EFFORT="medium"       # low | medium | high | xhigh | max
 ```
 
-脚本会将 [automations/memory-consolidate.sidecar.json](./automations/memory-consolidate.sidecar.json) 与 [automations/skills-maintain.sidecar.json](./automations/skills-maintain.sidecar.json) 渲染至 `~/.gemini/config/sidecars/`。打开 Antigravity 的 **Automations** 面板，检查最小权限声明（`agent_permissions.access_grants`）后开启开关即可。
+</details>
 
-> [!TIP]
-> 如需为后台维护任务指定更轻量的模型，可在 `sidecar.json` 的 `args` 中 `"new-conversation"` 后追加 `"--model=<model-name>"`。
+<details>
+<summary><b>4. 开启夜间记忆蒸馏与技能自动维护</b></summary>
 
-### 方式 B：用 `/automation` 交互创建
+运行 `./install.sh --with-automations --tz Asia/Shanghai`，然后在 Antigravity 侧边栏的 **Automations** 面板开启这两个定时任务：
+- **Memory Consolidate**（每天 `03:00`）：把白天的零散对话浓缩成干净的项目 `MEMORY.md`，自动清理已删仓库。
+- **Skills Maintain**（每周日 `04:00`）：自动巡检全局与各项目的自动生成技能，合并重复碎片，绝不碰你自己的手写技能。
 
-在 Antigravity 中输入 `/automation`，分别指向 `~/.gemini/config/plugins/memory/skills/memory-consolidate/SKILL.md` 与 `~/.gemini/config/plugins/memory/skills/skills-maintain/SKILL.md` 创建任务并在 **Automations** 面板中开启。
+</details>
 
 ---
 
-## 六、仓库结构
+## 开源协议与致谢
 
-```text
-.
-├── LICENSE                                   # MIT 协议
-├── THIRD-PARTY-NOTICES.md                    # 上游 oh-my-pi 版本基线与 MIT 声明
-├── README.md                                 # 英文文档
-├── README.zh-CN.md                           # 中文文档
-├── install.sh                                # 一键安装脚本（--with-browser-relay / --with-automations / --skip-runtime）
-├── automations/                              # Antigravity 定时自动化任务模板
-│   ├── memory-consolidate.sidecar.json
-│   └── skills-maintain.sidecar.json
-└── plugins/
-    ├── workflow/                             # 工程规则 Hook + worker 子 Agent + 只读 Codex Reviewer CLI + 防早停
-    │   ├── plugin.json
-    │   ├── hooks.json
-    │   ├── agents/worker.md
-    │   ├── prompts/
-    │   │   ├── workflow_rules.md
-    │   │   └── reviewer_prompt.md
-    │   ├── hooks/
-    │   │   ├── inject_workflow.py
-    │   │   └── stop_unfinished_steps.py
-    │   └── scripts/reviewer.py
-    ├── memory/                               # 项目记忆注入 + Auto-Learn + 离线整理与技能治理
-    │   ├── plugin.json
-    │   ├── hooks.json
-    │   ├── mcp_config.json
-    │   ├── hooks/
-    │   │   ├── common.py
-    │   │   ├── session_start.py
-    │   │   └── stop_autolearn.py
-    │   ├── mcp/memory_server.py
-    │   └── skills/
-    │       ├── memory-consolidate/
-    │       │   ├── SKILL.md
-    │       │   └── scripts/prepare_consolidation.py
-    │       └── skills-maintain/
-    │           └── SKILL.md
-    └── runtime/                              # 常驻 Py/JS Eval + Chrome Relay + 原生桌面控制运行时
-        ├── plugin.json
-        ├── hooks.json
-        ├── mcp_config.json
-        ├── package.json
-        ├── prompts/runtime_rules.md
-        ├── hooks/lifecycle.py
-        ├── src/                              # MCP Server、Session Router、Eval/Browser/Computer 运行时
-        ├── browser-relay-extension/          # 独立打包的 MV3 Chrome Relay 扩展
-        └── native/                           # 独立剥离的 Rust N-API 桌面原生扩展
-```
-
----
-
-## 七、开源协议与上游致谢
-
-- 本项目基于 **[MIT License](./LICENSE)** 开源。
-- `plugins/runtime` 参考并适配了 **[oh-my-pi](https://github.com/can1357/oh-my-pi)**（MIT License），当前上游基线为 commit **`1daee4116c708ae4ec8e2e3669de139a9489adb8`**（`v19.4.1-829-g1daee4116c`，`2026-12-03`）。详细基线信息与本地定制差异见 [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)。
+- 基于 **[MIT License](./LICENSE)** 开源。仓库仅包含代码与模板，你的所有记忆（`~/.gemini/memory`）与技能均 100% 留在本地。
+- `plugins/runtime` 基于 **[oh-my-pi](https://github.com/can1357/oh-my-pi)**（MIT 协议）适配构建，详见 [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)。

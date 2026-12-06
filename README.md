@@ -1,246 +1,182 @@
+<div align="center">
+
 # oh-my-antigravity
 
-**English** | [简体中文](./README.zh-CN.md)
+### **Make Antigravity Great Again.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+*Give [Antigravity](https://antigravity.google) the superpowers other top coding agents already brag about—and a few they don't have yet.*
 
-A self-hosted suite of engineering plugins for [Antigravity](https://antigravity.google) that turns it into a disciplined, stateful, cross-session engineering environment:
+[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](./LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-38BDF8?style=flat-square)](#quick-start)
+[![Plugins](https://img.shields.io/badge/Suite-Memory%20%C2%B7%20Runtime%20%C2%B7%20Workflow-FACC15?style=flat-square)](#what-you-get)
 
-- **`workflow`** — First-principles engineering rules, scoped `worker` subagent, independent read-only Codex reviewer, and unfinished-steps guard.
-- **`memory`** — Cross-session project memory injection, end-of-turn Auto-Learn capture, and scheduled consolidation/maintenance skills.
-- **`runtime`** — On-demand background daemon + `agy-eval` CLI for retained Python/JS kernels (`rg()`/`checks()`), real-Chrome Browser Relay automation, and native desktop Computer Use (works in both Main and subagents).
+**English** · [简体中文](./README.zh-CN.md) · [Features](#what-you-get) · [Why Not MCP / Swarm?](#why-agy-eval-beats-mcp-browser--desktop-tools) · [Quick Start](#quick-start) · [Setup](#optional-setup--automations)
 
-> [!NOTE]
-> This repository ships only plugin code, installer, and automation templates. **No personal memory (`~/.gemini/memory`) or skills (`~/.agents/skills`) are included**—you start with a clean slate.
+</div>
+
+<br />
+
+Out of the box, Antigravity forgets everything the moment you open a new chat, runs one throwaway shell command at a time, can only browse in an unauthenticated sandbox, and grades its own homework.
+
+**`oh-my-antigravity`** fixes all four in one install.
 
 ---
 
-## 1. Architecture & Closed Loop
+## What You Get
 
-```mermaid
-flowchart LR
-    A["New Session<br/>PreInvocation Hooks"] -->|Project memory + workflow + runtime rules| B["Main Agent<br/>workflow + agy-eval"]
-    B -->|Scoped slices + Post-Impl Self-Review| W["Worker Subagent<br/>agents/worker.md"]
-    B -->|Design / Pre-Delivery Gate| C["Read-Only Codex Reviewer<br/>scripts/reviewer.py (async bg task)"]
-    C -->|P0-P1 Findings| B
-    B -->|Attempt to Stop| D["Stop Hook 1<br/>Unfinished-Steps Guard"]
-    D -->|All Steps Done| E["Stop Hook 2<br/>Auto-Learn Capture Turn"]
-    E -->|Facts & Conventions| F["~/.gemini/memory/<br/>learned.md & global"]
-    E -->|Repeatable Playbooks| G["Scoped Skills<br/>.agents/skills & ~/.agents/skills"]
-    H["Daily Automation<br/>Memory Consolidate"] -->|2-Phase Distill + Prune| F
-    I["Weekly Automation<br/>Skills Maintain"] -->|Audit + Merge + Clean| G
+### 🧠 1. Memory That Actually Evolves (Without Turning Into a Junk Drawer)
+Claude Code and Cursor remember across sessions—now Antigravity does too, completely hands-free:
+- **Instant Project Recall**: Open any repo and Antigravity immediately knows its architecture, past landmines, current git state, and your personal preferences.
+- **Zero-Effort Auto-Learn**: Finish a tricky debugging or deployment session and the agent automatically distills what it learned—no manual note-taking.
+- **Sleep-Cycle Consolidation**: Instead of piling up stale notes forever, a nightly background job condenses raw session logs into clean project summaries and prunes deleted repos.
+- **Repo-Scoped Skills**: Solved a gnarly benchmark or ops workflow? It saves right inside `<repo>/.agents/skills/` so it never clutters unrelated projects—with weekly auto-deduplication that never touches your hand-written skills.
+
+---
+
+### ⚡ 2. `agy-eval`: Live Brain + Your Real Chrome + Background macOS Control
+Both the main agent and every subagent get a **persistent Python & JS runtime** (`agy-eval`) that stays alive across turns:
+- **Save Tool Calls, Save Tokens & Quota**: Instead of burning 5–10 separate tool-call round-trips (paying to re-process the entire conversation context every single turn), `agy-eval` collapses multi-step searches, checks, SSH ops, and data filtering into **one call**—and auto-folds noisy command output (`≤8 KB`) so logs never blow up your context window.
+- **Keep Gigabytes in RAM**: Load huge logs, JSON/CSV dumps, or SQLite databases into Python once—query and slice across turns without re-reading disk.
+- **Built-in Ops & Code Toolkit**: Parallel code search `rg()`, concurrent build/test runner `checks()` (with smart error folding), `sh()`, `http()`, and **multi-host parallel `ssh(["srv-1", "srv-2"], "...")`** in one line.
+- **Drive Your *Real, Logged-In* Chrome**: Open background tabs directly in your everyday browser—keep all your SSO sessions, cookies, and 2FA without restarting Chrome.
+- **Control macOS Apps *in the Background***: Drive iOS Simulator, Flutter/Electron apps, or native macOS UI via Accessibility (`AX`) trees, native menu bars, and screenshots—**without stealing your mouse cursor or window focus**.
+
+```python
+# agy-eval py — keep data in RAM, run parallel SSH & checks in 1 tool call
+logs = [json.loads(line) for line in open("prod.jsonl")]     # loaded once, queried across turns
+print(ssh(["web-1", "web-2"], "uptime && df -h /"))          # parallel multi-host SSH
+print(checks(["go vet ./...", "go test ./internal/..."]))    # concurrent checks, folded output
 ```
 
-| Plugin | Components | What It Does |
+```javascript
+// agy-eval js — drive your real SSO Chrome + background macOS apps in 1 tool call
+const tab = await browser.open({ name: "ops", url: "https://dash.internal/deploys" });
+const status = await tab.evaluate(() => document.querySelector(".build-badge")?.textContent);
+
+const { window: sim } = await computer.apps.open("Simulator"); // stays in background, cursor untouched
+await sim.menu.select(["Device", "Shake"]);                    // native menu bar, zero pixel guessing
+const axTree = await sim.ax({ maxDepth: 4 });                  // semantic [ref=eN] accessibility tree
+return { status, axTree };
+```
+
+#### Why `agy-eval` Beats MCP Browser & Desktop Tools
+
+| Approach | What Happens in Practice | How `agy-eval` Wins |
 | :--- | :--- | :--- |
-| **`workflow`** | Top-level workflow rules hook + `worker` subagent + Read-only Codex Reviewer CLI + Unfinished-steps Stop hook | Enforces first-principles design, post-impl self-review, and minimal-sound verification; runs isolated read-only Codex reviews as native async background tasks (event-driven wakeup + `manage_task` cancel); blocks premature stops while `update_steps` items remain unfinished. |
-| **`memory`** | Session-start memory injection + Auto-Learn Stop hook + `learn`/`manage_skill` MCP + Maintenance skills | Recalls project architecture, pitfalls, and preferences on turn 1; captures durable lessons and repeatable playbooks after substantive turns; distills and prunes memory offline. |
-| **`runtime`** | Retained Py/JS `eval` kernels + Chrome Relay `browser` prelude + Native desktop `computer` prelude + Lifecycle hook | Keeps variables, imports, and handles alive per conversation; drives real logged-in Chrome tabs without restarting Chrome; automates native desktop apps via OS Accessibility (`AX`), native menus, and screenshots. |
+| **Playwright MCP / Chrome DevTools MCP / Built-in `browser`** | Either launches a **logged-out sandbox browser** (blocked by SSO/2FA) or exposes 15+ discrete MCP tools (`click`, `fill`, `snapshot`)—**burning one 6–8s LLM turn per click** and bloating every prompt with tool schemas. | Connects to your **real logged-in Chrome**, and scripts the *entire* multi-step UI flow + assertions inside **one JS block** (`tab.run()`) in seconds, with zero MCP schema overhead. |
+| **Cua Driver (`cua-driver` MCP) / Anthropic Computer Use** | Step-by-step ping-pong over MCP (`get_window_state` → LLM turn → `click` → LLM turn), requires installing a separate `CuaDriver.app` daemon, and struggles on custom-drawn Electron/Qt controls. | **Code-batched desktop flows** in one cell, **native macOS menu bar control (`win.menu.select()`)** that bypasses broken custom UI trees, direct chaining with local files/SQLite/Chrome, and zero standalone `.app` daemon. |
+| **Static Batching MCPs (`agy-fast`)** | Hardcodes 5 fixed JSON tools (+3K permanent schema tokens/session) and still can't hold data in memory across turns. | Full Python/JS REPL with `rg()`, `checks()`, `ssh()`, `http()`, and persistent in-memory variables—**1 call replaces 5–10 tool calls, saving massive round-trip tokens with zero MCP schema overhead**. |
 
 ---
 
-## 2. Plugin Breakdown
+### 🛡️ 3. Fast Parallel Workers + Self-Review + Cross-Model Codex Gate
+Stop watching a single agent edit files one by one—or trusting a model to grade its own blind spots.
 
-### 1. `workflow` (Workflow & Reviewer)
+#### How Our Subagent & Review Pipeline Works
+1. **Disjoint-File Parallel Dispatch**: The main agent splits independent work by strict file leases and launches lean `flash` `worker` subagents concurrently (decoupling parallel execution from clean per-unit git commits).
+2. **Main-Driven Self-Review**: Each worker focuses purely on building and testing first. Once done, Main sends a dedicated follow-up message forcing the worker to audit its own `git diff`—flattening single-use wrappers, co-locating state, and deleting dead code/shims before reporting back.
+3. **Async Cross-Model Reviewer (`agy-reviewer`)**: Before shipping non-trivial changes, Main fires `agy-reviewer` as native background tasks—waking Main automatically on completion:
+   - Runs an isolated, read-only **OpenAI Codex** session (**requires your own `codex` CLI installed & logged in**) so a *different model family* challenges Gemini/Claude's assumptions.
+   - Automatically distills your raw conversation history so requirements lost in Main's summary get caught—while Main actively pushes back on nitpicky, over-defensive `P1` suggestions.
 
-- **Top-Level Engineering Rules (`hooks/inject_workflow.py` + `prompts/workflow_rules.md`)**
-  - Injected on turn 0 of top-level user sessions only (avoiding prompt bloat inside subagents). Covers first-principles design, empirical probing, clean cutovers, cheapest sound verification, and the reviewer gate.
-- **Scoped Coding Worker (`agents/worker.md`)**
-  - Tool-isolated subagent (`read_file`, `edit_file`, `write_file`, `run_command`, `manage_task`, `search_web`) for parallel investigation, file-leased implementation slices, and a dedicated post-impl self-review turn (independent of whether `reviewer` runs).
-- **Independent Read-Only Reviewer CLI (`agy-reviewer` → `scripts/reviewer.py` + `prompts/reviewer_prompt.md`)**
-  - Zero-dependency CLI installed to `~/.local/bin/agy-reviewer` (zero required flags: pipe packet on stdin, `-r <session_id>` to resume), launched via Antigravity's native background `run_command(WaitMsBeforeAsync=500)` so reviews run asynchronously without MCP timeouts, automatically wake Main on completion, fan out freely in parallel across subsystem/risk slices, and cancel cleanly via `manage_task(kill)`.
-  - Runs `codex exec -s read-only` with host configs/memories/plugins/hooks disabled and extracts recent raw user turns (`<user_history>`) from `transcript.jsonl` to independently verify intent.
-- **Unfinished-Steps Guard (`hooks/stop_unfinished_steps.py`)**
-  - `Stop` hook: when the agent tries to stop while `fullyIdle=true` yet `update_steps` still has `in_progress` or `pending` items, injects a continuation prompt (capped at 2 retries per user turn).
+#### How This Differs from Antigravity's Built-in `/swarm` & Orchestrator
 
-### 2. `memory` (Memory & Auto-Learn)
-
-- **Session-Start Injection (`hooks/session_start.py`)**
-  - Fires once on turn 0 of top-level user sessions, resolves the Git-root project memory dir (`~/.gemini/memory/projects/<project>/`), injects `memory_summary.md` (or truncated `MEMORY.md`), `global/MEMORY.md`, and newest-first `learned.md` within a ~5,000-token (18,000-char) budget, and logs sessions to `state/sessions.jsonl`.
-- **Auto-Learn Capture (`hooks/stop_autolearn.py`)**
-  - Fires on `Stop` after substantive turns (default `>= 5` non-meta tool calls, no prior `learn`/`manage_skill` call, no unfinished steps) so the agent saves durable signal or replies `No new memory.` and stops.
-  - Tunable via `AUTOLEARN_AUTO_CONTINUE=false` and `AUTOLEARN_MIN_TOOL_CALLS=5`.
-- **Memory & Skill Store MCP (`mcp/memory_server.py`)**
-  - `learn`: appends single-line, deduplicated, secret-redacted entries to project `learned.md` or global `MEMORY.md` (capped at 100 entries, atomic writes).
-  - `manage_skill`: `create` / `update` / `delete` / `list` with `scope='project'` (default, writes to `<workspace>/.agents/skills/`) and `scope='global'` (`~/.agents/skills/`), with path-traversal guards, secret redaction, and 64 KB cap.
-- **Maintenance Skills (`skills/memory-consolidate`, `skills/skills-maintain`)**
-  - Two-phase offline memory distillation (never overwrites `learned.md`) and skill footprint auditing/cluster merging.
-
-### 3. `runtime` (Eval, Browser Relay & Computer Use — `agy-eval` CLI + On-Demand Daemon)
-
-- **Retained Dual-Language `eval` Kernels (`scripts/eval_cli.py` → `~/.local/bin/agy-eval` + `src/daemon.ts` + `src/eval/`)**
-  - On-demand local daemon (`~/.gemini/omp-runtime/runtime.sock`) auto-started by `agy-eval`, auto-evicting idle sessions and exiting after 30 minutes of inactivity. Per-conversation **Python (`py`, `asyncio` subprocess)** and **JS (`js`, Bun Worker VM)** kernels with top-level `await`, `%load`, `%pip install` / `%bun add`, `read`/`write`/`rg`/`checks`/`env`, usable identically from Main and `worker` subagents.
-  - Python resolves environments automatically (`VIRTUAL_ENV` → project `.venv`/`venv` → managed venv → system `python3`, falling back to `uv pip` when `pip` is absent) and runs in the active workspace `cwd`. JS exposes `cwd()` alongside async `read()`/`write()` for workspace-relative paths.
-- **`browser` Prelude (`src/browser/` + `browser-relay-extension/`)**
-  - Standalone MV3 Chrome extension + Native Messaging host to drive real logged-in Chrome tabs (`browser.open`, `observe`, `ariaSnapshot`, `evaluate`, CSS-pixel screenshots, `tab.run`), leaving ordinary isolated previews to Antigravity's built-in `browser` subagent.
-- **`computer` Prelude (`src/computer/` + `native/`)**
-  - Standalone Rust N-API addon (`omp-desktop-natives`) providing `ScreenCaptureKit` capture, non-activating background window input (`SkyLight` on macOS), `AXUIElement` trees (`[ref=eN]`), native menu bar access (`win.menu.items()`/`select()`), model-aware coordinate-safe capture caps (`1280×896` for Claude/auto), and crash-safe input release.
-- **Lifecycle Hook (`hooks/lifecycle.py`)**
-  - Binds `conversationId`/`cwd`/`modelName` across `PreInvocation` and `PreToolUse` for multi-session isolation, and releases display-sleep assertions and desktop control leases on `Stop`.
+| Dimension | Antigravity `/swarm` | Default Orchestrator / `run_workflow` | `oh-my-antigravity` (`workflow`) |
+| :--- | :--- | :--- | :--- |
+| **Coordination Overhead** | Heavy **shared message board**: requires starting `/swarm`, spawning a monitor, and agents chatting on a public board—great for open-ended brainstorming, slow for daily coding. | Ad-hoc `self` subagents (inheriting bloated main prompts, poor cache hits) or writing custom Python orchestration scripts per task. | **Zero-ceremony daily driver**: works in any normal chat. Lean `flash` workers keep a tiny, cache-friendly prompt and still get full `agy-eval` power. |
+| **Quality Control** | Peer agents debating from the **same model pool**. | Single-pass execution; same model reviews itself (shared blind spots & rubber-stamping). | **Two-stage gate**: forced post-impl **subtraction self-review** + **cross-model Codex verification** (`agy-reviewer`) with anti-over-defense triage. |
+| **Execution Pacing** | Conversational board turns. | Often serialized into rigid batches/waves. | **DAG max-parallelism**: unblocked slices dispatch immediately; background reviews wake Main reactively with zero polling. |
 
 ---
 
-## 3. Installation & Setup
+### 🪶 4. Zero Idle Footprint
+Everything runs locally (`memory_store` is the **only** MCP server in the entire suite). The `agy-eval` daemon starts on demand in milliseconds, isolates every chat and subagent, and **shuts itself down after 30 minutes of inactivity**.
 
-### Prerequisites
+---
 
-1. **Antigravity** (with `~/.gemini/config/plugins/` plugin discovery and `sidecars/` scheduled automations).
-2. **Python 3.9+** (standard library only for hooks and core MCP servers).
-3. **Bun + Rust (`cargo`)** (only required to build `runtime`; automatically skipped if absent or if `--skip-runtime` is passed).
-4. **Codex CLI** (only required for the `workflow` Reviewer MCP): install and authenticate `codex` (auto-discovered from `PATH`, `~/.local/bin/codex`, or `/opt/homebrew/bin/codex`).
-
-### Quick Install
+## Quick Start
 
 ```bash
 git clone https://github.com/faceair/oh-my-antigravity.git
 cd oh-my-antigravity
 
-# Install all plugins (workflow, memory, runtime)
+# Install all 3 plugins (workflow, memory, runtime)
 ./install.sh
 
-# Also stage the Chrome Relay extension and register its Native Messaging host
-./install.sh --with-browser-relay
-
-# Also install scheduled automation templates (customize --tz with your IANA timezone)
-./install.sh --with-automations --tz Asia/Shanghai
+# Optional: also set up Chrome Relay + daily/weekly maintenance automations
+./install.sh --with-browser-relay --with-automations --tz Asia/Shanghai
 ```
 
-Plugins install into `~/.gemini/config/plugins/` and load automatically on the next turn. You can inspect or toggle `workflow`, `memory`, and `runtime` individually in Antigravity's **Customizations** page.
+> **Requirements:**
+> - **Python 3.9+** — stdlib only; enough for `workflow` + `memory` (use `./install.sh --skip-runtime` if you want to skip `runtime`).
+> - **[Bun](https://bun.sh) + [Rust](https://rustup.rs)** — required to build `runtime` (`agy-eval`, Chrome Relay, macOS desktop addon).
+> - **[Codex CLI](https://github.com/openai/codex)** *(optional, user-configured)* — required if you want `agy-reviewer` cross-model reviews (`npm i -g @openai/codex && codex login`).
 
-### First-Time Setup for `runtime`
-
-#### 1. Chrome Relay Extension (for `browser`)
-
-After running `./install.sh --with-browser-relay`:
-1. Open `chrome://extensions` in your regular Chrome browser and enable **Developer mode**.
-2. Click **Load unpacked** and select `~/.gemini/omp-runtime/browser-relay/extension`.
-
-#### 2. macOS Permissions (for `computer`)
-
-Open **System Settings → Privacy & Security** and grant **Antigravity** both permissions:
-1. **Screen & System Audio Recording** — enable Antigravity.
-2. **Accessibility** — if Antigravity is not listed, click **`+`** at the bottom-left and add `/Applications/Antigravity.app`, then toggle it on.
-3. **Fully quit and restart Antigravity (`Cmd + Q`)** — macOS TCC caches Accessibility status until the host app restarts.
-
-#### 3. Verify Installation
-
-Run `agy-eval status` in a terminal or Antigravity session. Confirm:
-- `runtimes.js.available: true` and `runtimes.py.available: true`
-- `browser.relayEndpoints[0].ready: true` (when Chrome is open with the extension loaded)
-- `computer.capabilities`: `capturePermission`, `inputPermission`, and `axPermission` are all `"granted"`
-
-### Optional: Customize the Codex Reviewer
-
-Set optional environment variables in your shell profile (`~/.zshrc` / `~/.bashrc`):
-
+Verify `runtime` readiness:
 ```bash
-export CODEX_BIN="/path/to/codex"        # optional; auto-discovered from PATH
-export REVIEWER_MODEL="gpt-6.2-sol"      # default model
-export REVIEWER_EFFORT="medium"          # low | medium | high | xhigh | max
+agy-eval status
 ```
 
-> [!TIP]
-> Set `REVIEWER_MODEL` to a model supported by your local Codex CLI.
+---
+
+## How It Fits Together
+
+```mermaid
+flowchart LR
+    A["Open Any Project<br/>Auto-Recall Memory & Repo State"] --> B["Main Agent"]
+    B -->|1. Parallel File Leases| W["Lean Flash Workers + agy-eval"]
+    W -->|2. Forced Subtraction Self-Review| B
+    B -->|3. Async Cross-Model Gate| C["agy-reviewer (Codex CLI)"]
+    B -->|Real Chrome & macOS Apps| R["agy-eval Runtime"]
+    B -->|Task Finished| M["Auto-Learn → Memory & Repo Skills"]
+    S["Nightly / Weekly Cleanup"] -->|Distill & Deduplicate| M
+```
 
 ---
 
-## 4. Daily Usage
+## Optional Setup & Automations
 
-Most capabilities activate **automatically**:
+<details>
+<summary><b>1. Connect Your Real Chrome (for <code>browser</code> automation)</b></summary>
 
-- **Engineering & Reviews (`workflow`)**
-  - Open any project: workflow rules guide design, parallel `worker` delegation, post-impl self-review, and verification.
-  - Use `agy-reviewer -m design` for architecture trade-offs, parallel background `agy-reviewer` + `-r <session_id>` before shipping multi-file/high-risk changes, and `-m triage` when stuck on a bug.
-- **Memory & Skills (`memory`)**
-  - Turn 1 automatically injects project summary, global preferences, and recent `learned.md` lessons; substantive turns trigger Auto-Learn on stop.
-  - Explicitly say *"Remember this quirk in project memory"* (`learn`), *"Remember globally that..."* (`learn(scope="global")`), or *"Turn this runbook into a skill"* (`manage_skill`).
-- **Stateful Eval, Real Chrome & Desktop (`runtime`)**
-  - **Python `agy-eval py`** handles large logs, CSV/JSON/SQLite/binary analysis, batched `rg()`/`checks()`, and multi-file scripts while keeping data in memory across cells (pass `-t 0` for long jobs and run via background `run_command`).
-  - **JS `eval` + `browser`** automates authenticated pages in your real Chrome via dedicated background tabs (`await browser.open({ name, url })`).
-  - **JS `eval` + `computer`** controls native macOS apps via AX trees, native menu bars (`win.menu.select`), and screenshots.
+1. Run `./install.sh --with-browser-relay`.
+2. Open `chrome://extensions` in Chrome and enable **Developer mode**.
+3. Click **Load unpacked** and select `~/.gemini/omp-runtime/browser-relay/extension`.
 
----
+</details>
 
-## 5. Scheduled Automations
+<details>
+<summary><b>2. Grant macOS Background Control Permissions (for <code>computer</code> automation)</b></summary>
 
-To keep memory concise and prevent global skills from fragmenting, enable the two Antigravity Sidecar Schedules:
+1. Open **System Settings → Privacy & Security**.
+2. Enable **Antigravity** under **Screen & System Audio Recording** and **Accessibility** (click `+` to add `/Applications/Antigravity.app` if not listed).
+3. **Quit and restart Antigravity (`Cmd + Q`)** once so macOS refreshes permissions.
 
-| Automation | Default Cadence | Purpose |
-| :--- | :--- | :--- |
-| **Memory Consolidate** | Daily at `03:00` | Distills unprocessed sessions (idle `>= 1h`) into `MEMORY.md` and `memory_summary.md`, prunes `/tmp` or deleted workspaces, and **never overwrites `learned.md`**. |
-| **Skills Maintain** | Sundays at `04:00` | Audits `~/.agents/skills` token cost, removes dead shells, moves or prunes project-specific skills, and merges fragmented clusters (`>= 50%` body retention). |
+</details>
 
-### Option A: Install via Script (Recommended)
+<details>
+<summary><b>3. Configure Codex CLI for <code>agy-reviewer</code></b></summary>
 
+`agy-reviewer` shells out to your local OpenAI Codex CLI (`codex exec -s read-only`). Install and authenticate it yourself first, and optionally customize the model/effort in `~/.zshrc` or `~/.bashrc`:
 ```bash
-./install.sh --with-automations --tz Asia/Shanghai
+export REVIEWER_MODEL="gpt-6.2-sol"   # set to a model available on your Codex account
+export REVIEWER_EFFORT="medium"       # low | medium | high | xhigh | max
 ```
 
-This renders [automations/memory-consolidate.sidecar.json](./automations/memory-consolidate.sidecar.json) and [automations/skills-maintain.sidecar.json](./automations/skills-maintain.sidecar.json) into `~/.gemini/config/sidecars/`. Open Antigravity's **Automations** dashboard, review `agent_permissions.access_grants`, and toggle both on.
+</details>
 
-> [!TIP]
-> To run maintenance on a lighter model, append `"--model=<model-name>"` after `"new-conversation"` in `args` inside `sidecar.json`.
+<details>
+<summary><b>4. Enable Nightly Memory & Skill Maintenance</b></summary>
 
-### Option B: Create Interactively with `/automation`
+Run `./install.sh --with-automations --tz Asia/Shanghai`, then toggle both schedules on in Antigravity's **Automations** panel:
+- **Memory Consolidate** (Daily `03:00`): Condenses recent sessions into clean project `MEMORY.md` summaries and removes deleted workspaces.
+- **Skills Maintain** (Sundays `04:00`): Audits and merges fragmented auto-learned skills across global and project workspaces without touching your own skills.
 
-Type `/automation` in Antigravity to create each schedule interactively, pointing them at `~/.gemini/config/plugins/memory/skills/memory-consolidate/SKILL.md` and `~/.gemini/config/plugins/memory/skills/skills-maintain/SKILL.md`, then enable them in the **Automations** dashboard.
+</details>
 
 ---
 
-## 6. Repository Layout
+## License & Credits
 
-```text
-.
-├── LICENSE                                   # MIT License
-├── THIRD-PARTY-NOTICES.md                    # Upstream oh-my-pi provenance & MIT notice
-├── README.md                                 # English documentation
-├── README.zh-CN.md                           # Chinese documentation
-├── install.sh                                # Idempotent installer (--with-browser-relay, --with-automations, --skip-runtime)
-├── automations/                              # Antigravity scheduled automation templates
-│   ├── memory-consolidate.sidecar.json
-│   └── skills-maintain.sidecar.json
-└── plugins/
-    ├── workflow/                             # Engineering rules hook + worker agent + Codex reviewer CLI + stop guard
-    │   ├── plugin.json
-    │   ├── hooks.json
-    │   ├── agents/worker.md
-    │   ├── prompts/
-    │   │   ├── workflow_rules.md
-    │   │   └── reviewer_prompt.md
-    │   ├── hooks/
-    │   │   ├── inject_workflow.py
-    │   │   └── stop_unfinished_steps.py
-    │   └── scripts/reviewer.py
-    ├── memory/                               # Memory injection + Auto-Learn + offline consolidation & skill hygiene
-    │   ├── plugin.json
-    │   ├── hooks.json
-    │   ├── mcp_config.json
-    │   ├── hooks/
-    │   │   ├── common.py
-    │   │   ├── session_start.py
-    │   │   └── stop_autolearn.py
-    │   ├── mcp/memory_server.py
-    │   └── skills/
-    │       ├── memory-consolidate/
-    │       │   ├── SKILL.md
-    │       │   └── scripts/prepare_consolidation.py
-    │       └── skills-maintain/
-    │           └── SKILL.md
-    └── runtime/                              # Retained Py/JS Eval + Chrome Relay + Native Desktop runtime
-        ├── plugin.json
-        ├── hooks.json
-        ├── mcp_config.json
-        ├── package.json
-        ├── prompts/runtime_rules.md
-        ├── hooks/lifecycle.py
-        ├── src/                              # MCP Server, Session Router, Eval/Browser/Computer runtimes
-        ├── browser-relay-extension/          # Standalone MV3 Chrome Relay extension
-        └── native/                           # Standalone Rust N-API desktop addon
-```
-
----
-
-## 7. License & Upstream Attribution
-
-- Licensed under the **[MIT License](./LICENSE)**.
-- `plugins/runtime` adapts portions of **[oh-my-pi](https://github.com/can1357/oh-my-pi)** (MIT License) based on upstream commit **`1daee4116c708ae4ec8e2e3669de139a9489adb8`** (`v19.4.1-829-g1daee4116c`, `2026-12-03`). See [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md) for the exact upstream baseline and local adaptations.
+- Released under the **[MIT License](./LICENSE)**. Ships code and templates only—your memory (`~/.gemini/memory`) and skills stay 100% local on your machine.
+- `plugins/runtime` builds upon **[oh-my-pi](https://github.com/can1357/oh-my-pi)** (MIT License). See [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md) for upstream attribution.

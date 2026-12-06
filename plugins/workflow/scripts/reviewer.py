@@ -230,29 +230,19 @@ def run_codex(cmd: list[str], prompt: str, cwd: str | None = None) -> dict[str, 
             pass
 
 
-def _read_text_arg(file_path: str | None, inline: str | None, label: str) -> str:
-    if inline is not None and inline.strip():
-        return inline.strip()
-    if file_path:
-        p = Path(file_path).expanduser()
-        if not p.is_file():
-            raise ValueError(f"{label} file does not exist: {file_path}")
-        text = p.read_text(encoding="utf-8", errors="replace").strip()
-        if text:
-            return text
-        raise ValueError(f"{label} file is empty: {file_path}")
+def _read_stdin_text(label: str) -> str:
     if not sys.stdin.isatty():
         text = sys.stdin.read().strip()
         if text:
             return text
-    raise ValueError(f"{label} is required (pass via stdin, --{label}-file, or inline flag).")
+    raise ValueError(f"{label} is required on stdin (e.g. agy-reviewer <<'EOF' ... EOF).")
 
 
 def cmd_start(ns: argparse.Namespace) -> dict[str, Any]:
-    cwd = ns.cwd.strip()
-    if not cwd or not Path(cwd).is_dir():
+    cwd = os.path.abspath(os.path.expanduser(ns.cwd or "."))
+    if not Path(cwd).is_dir():
         raise ValueError(f"--cwd does not exist or is not a directory: {cwd}")
-    packet = _read_text_arg(ns.packet_file, ns.packet, "packet")
+    packet = _read_stdin_text("packet")
     effort = ns.effort or DEFAULT_EFFORT
 
     system_prompt = PROMPT_PATH.read_text(encoding="utf-8").strip()
@@ -285,16 +275,14 @@ def cmd_start(ns: argparse.Namespace) -> dict[str, Any]:
     res = run_codex(cmd, full_prompt, cwd=cwd)
     res["model"] = DEFAULT_MODEL
     res["effort"] = effort
-    if ns.label:
-        res["label"] = ns.label
     return res
 
 
 def cmd_resume(ns: argparse.Namespace) -> dict[str, Any]:
-    session_id = ns.session.strip()
+    session_id = ns.resume.strip()
     if not session_id:
-        raise ValueError("--session is required.")
-    message = _read_text_arg(ns.message_file, ns.message, "message")
+        raise ValueError("-r/--resume session_id must be non-empty.")
+    message = _read_stdin_text("follow-up message")
     effort = ns.effort or DEFAULT_EFFORT
 
     cmd = [
@@ -319,47 +307,34 @@ def cmd_resume(ns: argparse.Namespace) -> dict[str, Any]:
     return res
 
 
-def _format_output(res: dict[str, Any], as_json: bool) -> str:
-    if as_json:
-        return json.dumps(res, ensure_ascii=False, indent=2)
+def _format_output(res: dict[str, Any]) -> str:
     header = [
         f"session_id: {res.get('session_id') or ''}",
         f"model: {res.get('model')} (effort: {res.get('effort')})",
     ]
-    if res.get("label"):
-        header.append(f"label: {res['label']}")
     if res.get("warning"):
         header.append(f"warning: {res['warning']}")
     return "\n".join(header) + "\n---\n" + str(res.get("reply") or "")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Independent read-only Codex technical reviewer CLI.")
-    p.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output instead of text.")
-    sub = p.add_subparsers(dest="command", required=True)
-
-    s = sub.add_parser("start", help="Start a new independent read-only review session.")
-    s.add_argument("--cwd", required=True, help="Repository or working directory to inspect (read-only).")
-    s.add_argument("--mode", choices=["design", "review", "triage"], help="Optional review mode hint.")
-    s.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"], help="Reasoning effort override.")
-    s.add_argument("--transcript", help="Optional path to current transcript.jsonl for raw user intent.")
-    s.add_argument("--label", help="Optional slice label (e.g. 'protocol', 'concurrency').")
-    s.add_argument("--packet", help="Inline review packet text (or pipe via stdin).")
-    s.add_argument("--packet-file", help="Path to a file containing the review packet.")
-
-    r = sub.add_parser("resume", help="Resume an existing reviewer session by session_id.")
-    r.add_argument("--session", required=True, help="session_id returned by a previous start run.")
-    r.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"], help="Reasoning effort override.")
-    r.add_argument("--message", help="Inline follow-up message (or pipe via stdin).")
-    r.add_argument("--message-file", help="Path to a file containing the follow-up message.")
+    p = argparse.ArgumentParser(
+        prog="agy-reviewer",
+        description="Independent read-only Codex technical reviewer (reads packet/message from stdin).",
+    )
+    p.add_argument("-r", "--resume", help="Resume an existing reviewer session by session_id.")
+    p.add_argument("-m", "--mode", choices=["design", "review", "triage"], help="Optional mode hint.")
+    p.add_argument("-t", "--transcript", help="Optional path to current transcript.jsonl for raw user intent.")
+    p.add_argument("-e", "--effort", choices=["low", "medium", "high", "xhigh", "max"], help="Reasoning effort.")
+    p.add_argument("--cwd", default=".", help="Working directory to inspect (defaults to '.').")
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     ns = build_parser().parse_args(argv)
     try:
-        res = cmd_start(ns) if ns.command == "start" else cmd_resume(ns)
-        sys.stdout.write(_format_output(res, ns.as_json) + "\n")
+        res = cmd_resume(ns) if ns.resume else cmd_start(ns)
+        sys.stdout.write(_format_output(res) + "\n")
         return 0
     except Exception as exc:
         sys.stderr.write(f"Error: {exc}\n")

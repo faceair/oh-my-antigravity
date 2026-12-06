@@ -47,8 +47,8 @@ flowchart LR
   - Injected on turn 0 of top-level user sessions only (avoiding prompt bloat inside subagents). Covers first-principles design, empirical probing, clean cutovers, cheapest sound verification, and the reviewer gate.
 - **Scoped Coding Worker (`agents/worker.md`)**
   - Tool-isolated subagent (`read_file`, `edit_file`, `write_file`, `run_command`, `manage_task`, `search_web`) for parallel investigation, file-leased implementation slices, and a dedicated post-impl self-review turn (independent of whether `reviewer` runs).
-- **Independent Read-Only Reviewer CLI (`scripts/reviewer.py` + `prompts/reviewer_prompt.md`)**
-  - Zero-dependency Python CLI (`start` / `resume`) launched via Antigravity's native background `run_command(WaitMsBeforeAsync=500)` so reviews run asynchronously without MCP timeouts, automatically wake Main on completion, fan out freely in parallel across subsystem/risk slices, and cancel cleanly via `manage_task(kill)` (with process-group `SIGTERM`/`SIGKILL`).
+- **Independent Read-Only Reviewer CLI (`agy-reviewer` → `scripts/reviewer.py` + `prompts/reviewer_prompt.md`)**
+  - Zero-dependency CLI installed to `~/.local/bin/agy-reviewer` (zero required flags: pipe packet on stdin, `-r <session_id>` to resume), launched via Antigravity's native background `run_command(WaitMsBeforeAsync=500)` so reviews run asynchronously without MCP timeouts, automatically wake Main on completion, fan out freely in parallel across subsystem/risk slices, and cancel cleanly via `manage_task(kill)`.
   - Runs `codex exec -s read-only` with host configs/memories/plugins/hooks disabled and extracts recent raw user turns (`<user_history>`) from `transcript.jsonl` to independently verify intent.
 - **Unfinished-Steps Guard (`hooks/stop_unfinished_steps.py`)**
   - `Stop` hook: when the agent tries to stop while `fullyIdle=true` yet `update_steps` still has `in_progress` or `pending` items, injects a continuation prompt (capped at 2 retries per user turn).
@@ -150,7 +150,7 @@ Most capabilities activate **automatically**:
 
 - **Engineering & Reviews (`workflow`)**
   - Open any project: workflow rules guide design, parallel `worker` delegation, post-impl self-review, and verification.
-  - Use `reviewer.py start --mode design` for architecture trade-offs, parallel background `reviewer.py start` + `resume` before shipping multi-file/high-risk changes, and `--mode triage` when stuck on a bug.
+  - Use `agy-reviewer -m design` for architecture trade-offs, parallel background `agy-reviewer` + `-r <session_id>` before shipping multi-file/high-risk changes, and `-m triage` when stuck on a bug.
 - **Memory & Skills (`memory`)**
   - Turn 1 automatically injects project summary, global preferences, and recent `learned.md` lessons; substantive turns trigger Auto-Learn on stop.
   - Explicitly say *"Remember this quirk in project memory"* (`learn`), *"Remember globally that..."* (`learn(scope="global")`), or *"Turn this runbook into a skill"* (`manage_skill`).

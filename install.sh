@@ -84,6 +84,9 @@ for plugin in workflow memory; do
   find "$PLUGINS_DIR/$plugin" -name '*.py' -exec chmod +x {} +
 done
 
+mkdir -p "$HOME/.local/bin"
+ln -sf "$PLUGINS_DIR/workflow/scripts/reviewer.py" "$HOME/.local/bin/agy-reviewer"
+
 RUNTIME_INSTALLED=0
 if [[ "$SKIP_RUNTIME" -eq 1 ]]; then
   echo "Skipping runtime (--skip-runtime)."
@@ -179,7 +182,7 @@ fi
 
 echo ""
 echo "Done! Installed plugins:"
-echo "  - $PLUGINS_DIR/workflow"
+echo "  - $PLUGINS_DIR/workflow (CLI: $HOME/.local/bin/agy-reviewer)"
 echo "  - $PLUGINS_DIR/memory"
 if [[ "$RUNTIME_INSTALLED" -eq 1 ]]; then
   echo "  - $PLUGINS_DIR/runtime"

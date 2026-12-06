@@ -47,8 +47,8 @@ flowchart LR
   - 仅在顶层用户会话首轮（`invocationNum == 0`）注入，避免重复注入子 Agent。覆盖第一性原理设计、实证探针、彻底切换、最小充分验证与 Reviewer 门禁。
 - **独立编码子 Agent（`agents/worker.md`）**
   - 严格隔离工具权限（`read_file`、`edit_file`、`write_file`、`run_command`、`manage_task`、`search_web`），用于并发调研、按文件租约并行实现，以及实现后的独立自审回合（Post-Impl Self-Review，独立于是否触发 `reviewer`）。
-- **独立只读 Reviewer CLI（`scripts/reviewer.py` + `prompts/reviewer_prompt.md`）**
-  - 零第三方依赖的 Python CLI（`start` / `resume`），通过 Antigravity 原生后台任务 `run_command(WaitMsBeforeAsync=500)` 异步拉起：无 3 分钟 MCP 超时限制、结束自动事件唤醒主线程、可按子系统/风险维度自由多开并发，并直接复用 `manage_task(kill)` 干净终止 `codex` 进程组。
+- **独立只读 Reviewer CLI（`agy-reviewer` → `scripts/reviewer.py` + `prompts/reviewer_prompt.md`）**
+  - 零第三方依赖 CLI，安装时自动软链到 `~/.local/bin/agy-reviewer`（零必填参数：stdin 传入内容，`-r <session_id>` 续接），通过 Antigravity 原生后台任务 `run_command(WaitMsBeforeAsync=500)` 异步拉起：无 3 分钟 MCP 超时限制、结束自动事件唤醒主线程、可自由并行多开，并直接复用 `manage_task(kill)` 干净终止 `codex` 进程组。
   - 通过 `codex exec -s read-only` 运行，关闭 Codex 宿主配置/记忆/插件/hooks，并直接从 `transcript.jsonl` 提取最近用户原始发言（`<user_history>`）核对真实意图。
 - **防早停守卫（`hooks/stop_unfinished_steps.py`）**
   - `Stop` Hook：当 `fullyIdle=true` 但 `update_steps` 清单仍有 `in_progress` 或 `pending` 项时，注入继续指令（单回合上限 2 次）。
@@ -150,7 +150,7 @@ export REVIEWER_EFFORT="medium"          # low | medium | high | xhigh | max
 
 - **工程开发与审查（`workflow`）**
   - 进入任意项目对话，工程规则自动约束设计与验证；复杂任务由主 Agent 委派 `worker` 并行实现并自审。
-  - 方案对比用 `reviewer.py start --mode design`，多文件重构或高风险改动交付前并发后台跑 `reviewer.py start` + `resume`，疑难 Bug 用 `--mode triage`。
+  - 方案对比用 `agy-reviewer -m design`，多文件重构或高风险改动交付前并发后台跑 `agy-reviewer` + `-r <session_id>`，疑难 Bug 用 `-m triage`。
 - **记忆与技能沉淀（`memory`）**
   - 首轮自动注入项目历史摘要、全局偏好与 `learned.md`；实质性回合结束自动触发 Auto-Learn。
   - 也可随时显式指令：*"把这条坑记到项目记忆里"*（`learn`）、*"记住我全局偏好..."*（`learn(scope="global")`）、*"把刚才的流程沉淀成 skill"*（`manage_skill`）。

@@ -245,7 +245,7 @@ Type `/automation` in Antigravity to create each schedule interactively, pointin
         ├── hooks.json
         ├── mcp_config.json
         ├── package.json
-        ├── rules/AGENTS.md
+        ├── prompts/runtime_rules.md
         ├── hooks/lifecycle.py
         ├── src/                              # MCP Server, Session Router, Eval/Browser/Computer runtimes
         ├── browser-relay-extension/          # Standalone MV3 Chrome Relay extension

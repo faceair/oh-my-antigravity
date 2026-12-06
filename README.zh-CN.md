@@ -245,7 +245,7 @@ cd oh-my-antigravity
         ├── hooks.json
         ├── mcp_config.json
         ├── package.json
-        ├── rules/AGENTS.md
+        ├── prompts/runtime_rules.md
         ├── hooks/lifecycle.py
         ├── src/                              # MCP Server、Session Router、Eval/Browser/Computer 运行时
         ├── browser-relay-extension/          # 独立打包的 MV3 Chrome Relay 扩展

@@ -16,6 +16,67 @@ from typing import Any
 
 TARGET_SERVERS = {"runtime_eval", "runtime", "eval", "omp-runtime_host", "omp-runtime", "omp_runtime", "host"}
 TARGET_TOOLS = {"eval", "runtime_status"}
+INJECTED_MARKER = "## Runtime (`runtime_eval`)"
+RULES_PATH = Path(__file__).resolve().parent.parent / "prompts" / "runtime_rules.md"
+
+
+def _is_parent_agent_message(obj: dict[str, Any]) -> bool:
+    if obj.get("type") != "SYSTEM_MESSAGE":
+        return False
+    content = str(obj.get("content") or "")
+    body = content.split("<SYSTEM_MESSAGE>\n", 1)[-1]
+    return body.startswith("[Message]") and "sender=" in body[:160]
+
+
+def _is_user_session(transcript_path: str | None, last_user_input: str | None = None) -> bool:
+    if isinstance(transcript_path, str) and transcript_path.strip():
+        p = Path(transcript_path.strip())
+        if p.is_file() and p.stat().st_size > 0:
+            try:
+                with p.open("r", encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            obj = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(obj, dict):
+                            continue
+                        if _is_parent_agent_message(obj):
+                            return False
+                        if obj.get("type") == "USER_INPUT":
+                            return True
+                return False
+            except OSError:
+                pass
+    return bool(isinstance(last_user_input, str) and last_user_input.strip())
+
+
+def _maybe_build_rules_injection(payload: dict[str, Any], prev: dict[str, Any]) -> str | None:
+    if payload.get("invocationNum", 0) != 0:
+        return None
+    if prev.get("rulesInjected"):
+        return None
+    transcript_path = payload.get("transcriptPath")
+    if not _is_user_session(transcript_path, payload.get("lastUserInput")):
+        return None
+    if isinstance(transcript_path, str) and transcript_path.strip():
+        p = Path(transcript_path.strip())
+        if p.is_file():
+            try:
+                if INJECTED_MARKER in p.read_text(encoding="utf-8", errors="replace"):
+                    return None
+            except OSError:
+                pass
+    if not RULES_PATH.is_file():
+        return None
+    try:
+        text = RULES_PATH.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    return text or None
 
 
 def _state_dir() -> Path:
@@ -160,12 +221,14 @@ def main() -> None:
     if event == "PreInvocation":
         prev_in_flight = bool(prev.get("turnInFlight"))
         begin_turn = not prev_in_flight
+        rules_text = _maybe_build_rules_injection(payload, prev)
 
         snap = {
             "sessionId": conv_id,
             "cwd": cwd or str(prev.get("cwd") or ""),
             "modelName": model_name,
             "turnInFlight": True,
+            "rulesInjected": bool(prev.get("rulesInjected") or rules_text),
             "updatedAt": time.time(),
         }
         _atomic_write_json(snap_path, snap)
@@ -178,7 +241,10 @@ def main() -> None:
                 "beginTurn": begin_turn,
             }
         )
-        print("{}")
+        if rules_text:
+            print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": rules_text}}]}, ensure_ascii=False))
+        else:
+            print("{}")
         return
 
     if event == "PreToolUse":
@@ -187,6 +253,7 @@ def main() -> None:
             "cwd": cwd or str(prev.get("cwd") or ""),
             "modelName": model_name,
             "turnInFlight": True,
+            "rulesInjected": bool(prev.get("rulesInjected")),
             "updatedAt": time.time(),
         }
         _atomic_write_json(snap_path, snap)
@@ -207,6 +274,7 @@ def main() -> None:
                 "cwd": cwd or str(prev.get("cwd") or ""),
                 "modelName": model_name,
                 "turnInFlight": False,
+                "rulesInjected": bool(prev.get("rulesInjected")),
                 "updatedAt": time.time(),
             }
             _atomic_write_json(snap_path, snap)

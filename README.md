@@ -37,15 +37,15 @@ Claude Code and Cursor remember across sessions—now Antigravity does too, comp
 Both the main agent and every subagent get a **persistent Python & JS runtime** (`agy-eval`) that stays alive across turns:
 - **Save Tool Calls, Save Tokens & Quota**: Instead of burning 5–10 separate tool-call round-trips (paying to re-process the entire conversation context every single turn), `agy-eval` collapses multi-step searches, checks, SSH ops, and data filtering into **one call**—and auto-folds noisy command output (`≤8 KB`) so logs never blow up your context window.
 - **Keep Gigabytes in RAM**: Load huge logs, JSON/CSV dumps, or SQLite databases into Python once—query and slice across turns without re-reading disk.
-- **Built-in Ops & Code Toolkit**: Parallel code search `rg()`, concurrent build/test runner `checks()` (with smart error folding), `sh()`, `http()`, and **multi-host parallel `ssh(["srv-1", "srv-2"], "...")`** in one line.
+- **Built-in Ops & Code Toolkit**: Parallel code search `rg()`, output-folded `sh()`, `http()`, and **multi-host parallel `ssh(["srv-1", "srv-2"], "...")`** in one line.
 - **Drive Your *Real, Logged-In* Chrome**: Open background tabs directly in your everyday browser—keep all your SSO sessions, cookies, and 2FA without restarting Chrome.
 - **Control Desktop Apps *in the Background* (macOS, Linux & Windows)**: Drive iOS Simulator, Flutter/Electron apps, or native desktop UI via OS Accessibility (`AX` on macOS, `AT-SPI` on Linux X11/Wayland, `UI Automation` on Windows), native menu bars, and screenshots—**without stealing your mouse cursor or window focus**.
 
 ```python
-# agy-eval py — keep data in RAM, run parallel SSH & checks in 1 tool call
+# agy-eval py — keep data in RAM, run parallel SSH & searches in 1 tool call
 logs = [json.loads(line) for line in open("prod.jsonl")]     # loaded once, queried across turns
 print(ssh(["web-1", "web-2"], "uptime && df -h /"))          # parallel multi-host SSH
-print(checks(["go vet ./...", "go test ./internal/..."]))    # concurrent checks, folded output
+print(sh("go vet ./... && go test ./internal/..."))          # folded output, clean timeout/env/stdin
 ```
 
 ```javascript
@@ -65,7 +65,7 @@ return { status, axTree };
 | :--- | :--- | :--- |
 | **Playwright MCP / Chrome DevTools MCP / Built-in `browser`** | Either launches a **logged-out sandbox browser** (blocked by SSO/2FA) or exposes 15+ discrete MCP tools (`click`, `fill`, `snapshot`)—**burning one 6–8s LLM turn per click** and bloating every prompt with tool schemas. | Connects to your **real logged-in Chrome**, and scripts the *entire* multi-step UI flow + assertions inside **one JS block** (`tab.run()`) in seconds, with zero MCP schema overhead. |
 | **Cua Driver (`cua-driver` MCP) / Anthropic Computer Use** | Step-by-step ping-pong over MCP (`get_window_state` → LLM turn → `click` → LLM turn), requires installing a separate `CuaDriver.app` daemon, and struggles on custom-drawn Electron/Qt controls. | **Code-batched desktop flows** in one cell, **native menu bar control (`win.menu.select()`)** that bypasses broken custom UI trees, direct chaining with local files/SQLite/Chrome, and zero standalone `.app` daemon. |
-| **Static Batching MCPs (`agy-fast`)** | Hardcodes 5 fixed JSON tools (+3K permanent schema tokens/session) and still can't hold data in memory across turns. | Full Python/JS REPL with `rg()`, `checks()`, `ssh()`, `http()`, and persistent in-memory variables—**1 call replaces 5–10 tool calls, saving massive round-trip tokens with zero MCP schema overhead**. |
+| **Static Batching MCPs (`agy-fast`)** | Hardcodes 5 fixed JSON tools (+3K permanent schema tokens/session) and still can't hold data in memory across turns. | Full Python/JS REPL with `rg()`, `sh()`, `ssh()`, `http()`, and persistent in-memory variables—**1 call replaces 5–10 tool calls, saving massive round-trip tokens with zero MCP schema overhead**. |
 
 ---
 

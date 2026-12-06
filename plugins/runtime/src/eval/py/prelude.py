@@ -255,71 +255,49 @@ if "__omp_prelude_loaded__" not in globals():
             parts = list(pool.map(_one, items))
         return _head_tail("\n\n".join(parts), max_chars)
 
-    def checks(
-        cmds: list[str | list[str]],
-        *,
-        cwd: str | Path | None = None,
-        timeout: float = 60,
-        max_chars: int = 8000,
-    ) -> str:
-        """Run independent shell checks concurrently: 1-line pass summaries, head-tail folded failures."""
-        import concurrent.futures as _cf
-        import subprocess as _sp
-        import time as _time
-
-        if not cmds:
-            return ""
-        work_dir = str(cwd) if cwd is not None else None
-        per_fail_cap = max(800, max_chars // max(len(cmds), 1))
-
-        def _run_one(cmd: str | list[str]) -> str:
-            label = cmd if isinstance(cmd, str) else " ".join(cmd)
-            t0 = _time.monotonic()
-            try:
-                res = _sp.run(
-                    cmd,
-                    shell=isinstance(cmd, str),
-                    cwd=work_dir,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout,
-                )
-                dt = _time.monotonic() - t0
-                if res.returncode == 0:
-                    return f"[OK {dt:.1f}s] {label}"
-                combined = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
-                return f"[FAIL rc={res.returncode} {dt:.1f}s] {label}\n{_head_tail(combined, per_fail_cap)}"
-            except _sp.TimeoutExpired as exc:
-                dt = _time.monotonic() - t0
-                combined = (str(exc.stdout or "") + "\n" + str(exc.stderr or "")).strip()
-                return f"[TIMEOUT {dt:.1f}s] {label}\n{_head_tail(combined, per_fail_cap)}"
-
-        with _cf.ThreadPoolExecutor(max_workers=min(len(cmds), 8)) as pool:
-            parts = list(pool.map(_run_one, cmds))
-        return _head_tail("\n\n".join(parts), max_chars)
-
     def sh(
         cmd: str | list[str],
         *,
         cwd: str | Path | None = None,
+        env: dict[str, str] | None = None,
+        input: str | None = None,
         timeout: float = 60,
         max_chars: int = 8000,
         check: bool = False,
     ) -> str:
         """Run a local shell command (str or argv list) and return head-tail capped output."""
         import subprocess as _sp
+        import time as _time
 
-        res = _sp.run(
-            cmd,
-            shell=isinstance(cmd, str),
-            cwd=str(cwd) if cwd is not None else None,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
+        run_env = {**os.environ, **{str(k): str(v) for k, v in env.items()}} if env else None
+        t0 = _time.monotonic()
+        try:
+            res = _sp.run(
+                cmd,
+                shell=isinstance(cmd, str),
+                cwd=str(cwd) if cwd is not None else None,
+                env=run_env,
+                input=input,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except _sp.TimeoutExpired as exc:
+            dt = _time.monotonic() - t0
+            out_s = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+            err_s = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+            combined = "\n".join(x for x in (out_s.strip(), err_s.strip()) if x)
+            folded = _head_tail(combined, max_chars) if combined else ""
+            msg = f"[TIMEOUT {dt:.1f}s]\n{folded}" if folded else f"[TIMEOUT {dt:.1f}s]"
+            if check:
+                raise RuntimeError(msg) from None
+            return msg
+
         stdout = (res.stdout or "").strip()
         stderr = (res.stderr or "").strip()
         if res.returncode == 0:
+            if stdout and stderr:
+                return _head_tail(f"{stdout}\n[stderr]\n{stderr}", max_chars)
             return _head_tail(stdout or stderr, max_chars)
         combined = "\n".join(x for x in (stdout, stderr) if x)
         folded = _head_tail(combined, max_chars)
@@ -399,4 +377,4 @@ if "__omp_prelude_loaded__" not in globals():
         out["text"] = _head_tail(text, max_chars)
         return out
 
-    __omp_register_sync_helpers(rg, checks, sh, ssh, http)  # type: ignore[name-defined]
+    __omp_register_sync_helpers(rg, sh, ssh, http)  # type: ignore[name-defined]

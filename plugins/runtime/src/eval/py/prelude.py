@@ -298,4 +298,105 @@ if "__omp_prelude_loaded__" not in globals():
             parts = list(pool.map(_run_one, cmds))
         return _head_tail("\n\n".join(parts), max_chars)
 
-    __omp_register_sync_helpers(rg, checks)  # type: ignore[name-defined]
+    def sh(
+        cmd: str | list[str],
+        *,
+        cwd: str | Path | None = None,
+        timeout: float = 60,
+        max_chars: int = 8000,
+        check: bool = False,
+    ) -> str:
+        """Run a local shell command (str or argv list) and return head-tail capped output."""
+        import subprocess as _sp
+
+        res = _sp.run(
+            cmd,
+            shell=isinstance(cmd, str),
+            cwd=str(cwd) if cwd is not None else None,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        stdout = (res.stdout or "").strip()
+        stderr = (res.stderr or "").strip()
+        if res.returncode == 0:
+            return _head_tail(stdout or stderr, max_chars)
+        combined = "\n".join(x for x in (stdout, stderr) if x)
+        folded = _head_tail(combined, max_chars)
+        if check:
+            raise RuntimeError(f"[rc={res.returncode}] {folded}")
+        return f"[rc={res.returncode}]\n{folded}" if folded else f"[rc={res.returncode}]"
+
+    def ssh(
+        host: str | list[str],
+        cmd: str,
+        *,
+        timeout: float = 60,
+        max_chars: int = 8000,
+        check: bool = False,
+    ) -> str:
+        """Run a remote command over non-interactive SSH (single host or parallel list of hosts)."""
+        import concurrent.futures as _cf
+
+        hosts = [host] if isinstance(host, str) else list(host)
+        if not hosts:
+            return ""
+        per_cap = max(600, max_chars // len(hosts))
+
+        def _one(h: str) -> str:
+            argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", h, cmd]
+            out = sh(argv, timeout=timeout, max_chars=per_cap, check=check)
+            return f"### {h}\n{out}" if len(hosts) > 1 else out
+
+        if len(hosts) == 1:
+            return _one(hosts[0])
+        with _cf.ThreadPoolExecutor(max_workers=min(len(hosts), 8)) as pool:
+            parts = list(pool.map(_one, hosts))
+        return _head_tail("\n\n".join(parts), max_chars)
+
+    def http(
+        url: str,
+        *,
+        method: str = "GET",
+        headers: dict[str, str] | None = None,
+        json: object = None,
+        data: str | bytes | None = None,
+        timeout: float = 20,
+        max_chars: int = 8000,
+    ) -> dict:
+        """Perform an HTTP request (returns status, headers, and parsed json or head-tail capped text; keeps 4xx/5xx bodies)."""
+        import json as _json
+
+        hdrs = dict(headers or {})
+        body_bytes: bytes | None = None
+        if json is not None:
+            body_bytes = _json.dumps(json, ensure_ascii=False).encode("utf-8")
+            if not any(k.lower() == "content-type" for k in hdrs):
+                hdrs["Content-Type"] = "application/json"
+        elif data is not None:
+            body_bytes = data.encode("utf-8") if isinstance(data, str) else data
+
+        req = urllib.request.Request(url, data=body_bytes, headers=hdrs, method=method.upper())
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                status = resp.status
+                resp_headers = dict(resp.headers.items())
+                raw = resp.read()
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            resp_headers = dict(exc.headers.items()) if exc.headers else {}
+            raw = exc.read()
+
+        text = raw.decode("utf-8", errors="replace")
+        ct = next((v for k, v in resp_headers.items() if k.lower() == "content-type"), "").lower()
+        out: dict = {"status": status, "headers": resp_headers}
+        if len(text) <= max_chars and ("json" in ct or text.lstrip().startswith(("{", "["))):
+            try:
+                out["json"] = _json.loads(text)
+                return out
+            except ValueError:
+                pass
+        out["text"] = _head_tail(text, max_chars)
+        return out
+
+    __omp_register_sync_helpers(rg, checks, sh, ssh, http)  # type: ignore[name-defined]

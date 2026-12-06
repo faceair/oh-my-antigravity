@@ -3,6 +3,7 @@
 
 Auto-starts the local background runtime daemon (`src/daemon.ts`) on first use
 and isolates state per `ANTIGRAVITY_CONVERSATION_ID`.
+Supports Unix sockets on macOS/Linux and authenticated localhost TCP on Windows.
 """
 
 from __future__ import annotations
@@ -14,6 +15,10 @@ try:
     import fcntl
 except ImportError:
     fcntl = None  # type: ignore[assignment]
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
 import json
 import os
 import shutil
@@ -36,27 +41,33 @@ def _state_dir() -> Path:
     return Path.home() / ".gemini" / "omp-runtime"
 
 
+def _use_tcp() -> bool:
+    env_t = os.environ.get("OMP_RUNTIME_TRANSPORT", "").strip().lower()
+    return env_t == "tcp" or os.name == "nt" or not hasattr(socket, "AF_UNIX")
+
+
 def _find_bun() -> str:
     found = shutil.which("bun")
     if found:
         return found
-    for cand in (
-        Path.home() / ".bun" / "bin" / "bun",
+    candidates = [
+        Path.home() / ".bun" / "bin" / ("bun.exe" if os.name == "nt" else "bun"),
         Path("/opt/homebrew/bin/bun"),
         Path("/usr/local/bin/bun"),
-    ):
+    ]
+    for cand in candidates:
         if cand.is_file():
             return str(cand)
-    raise RuntimeError("`bun` not found in PATH or ~/.bun/bin/bun.")
+    raise RuntimeError("`bun` not found in PATH or ~/.bun/bin.")
 
 
-def _try_connect(sock_path: Path) -> socket.socket | None:
+def _try_connect_unix(sock_path: Path) -> tuple[socket.socket, str | None] | None:
     if not sock_path.exists():
         return None
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         s.connect(str(sock_path))
-        return s
+        return s, None
     except OSError as exc:
         s.close()
         if exc.errno in (errno.ECONNREFUSED, errno.ENOENT):
@@ -67,50 +78,115 @@ def _try_connect(sock_path: Path) -> socket.socket | None:
         return None
 
 
-def _connect_or_start_daemon() -> socket.socket:
+def _try_connect_tcp(endpoint_path: Path) -> tuple[socket.socket, str | None] | None:
+    if not endpoint_path.is_file():
+        return None
+    try:
+        info = json.loads(endpoint_path.read_text(encoding="utf-8"))
+        host = str(info["host"])
+        port = int(info["port"])
+        token = str(info["token"])
+    except Exception:
+        return None
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.settimeout(1.0)
+        s.connect((host, port))
+        s.settimeout(None)
+        return s, token
+    except OSError:
+        s.close()
+        try:
+            endpoint_path.unlink()
+        except OSError:
+            pass
+        return None
+
+
+def _try_connect(state_dir: Path) -> tuple[socket.socket, str | None] | None:
+    if _use_tcp():
+        return _try_connect_tcp(state_dir / "runtime.endpoint.json")
+    return _try_connect_unix(state_dir / "runtime.sock")
+
+
+def _acquire_file_lock(lockf: Any) -> None:
+    if fcntl is not None:
+        fcntl.flock(lockf.fileno(), fcntl.LOCK_EX)
+    elif msvcrt is not None:
+        lockf.seek(0)
+        msvcrt.locking(lockf.fileno(), msvcrt.LK_LOCK, 1)
+
+
+def _release_file_lock(lockf: Any) -> None:
+    if fcntl is not None:
+        fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
+    elif msvcrt is not None:
+        try:
+            lockf.seek(0)
+            msvcrt.locking(lockf.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+
+
+def _spawn_daemon(state_dir: Path) -> None:
+    log_path = state_dir / "daemon.log"
+    bun_bin = _find_bun()
+    env = {**os.environ, "OMP_RUNTIME_STATE_DIR": str(state_dir)}
+    if _use_tcp():
+        env["OMP_RUNTIME_TRANSPORT"] = "tcp"
+    popen_kwargs: dict[str, Any] = {
+        "cwd": str(PLUGIN_ROOT),
+        "stdin": subprocess.DEVNULL,
+        "env": env,
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = (
+            getattr(subprocess, "DETACHED_PROCESS", 0)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        )
+    else:
+        popen_kwargs["start_new_session"] = True
+    with log_path.open("ab") as logf:
+        popen_kwargs["stdout"] = logf
+        popen_kwargs["stderr"] = logf
+        subprocess.Popen([bun_bin, str(DAEMON_SCRIPT)], **popen_kwargs)
+
+
+def _connect_or_start_daemon() -> tuple[socket.socket, str | None]:
     state_dir = _state_dir()
-    sock_path = state_dir / "runtime.sock"
-    s = _try_connect(sock_path)
-    if s is not None:
-        return s
+    conn = _try_connect(state_dir)
+    if conn is not None:
+        return conn
 
     state_dir.mkdir(parents=True, exist_ok=True)
     lock_path = state_dir / "daemon.lock"
-    with lock_path.open("a+") as lockf:
-        if fcntl is not None:
-            fcntl.flock(lockf.fileno(), fcntl.LOCK_EX)
+    with lock_path.open("a+b") as lockf:
+        if lockf.tell() == 0:
+            lockf.write(b"\0")
+            lockf.flush()
+        _acquire_file_lock(lockf)
         try:
-            s = _try_connect(sock_path)
-            if s is not None:
-                return s
-
-            log_path = state_dir / "daemon.log"
-            bun_bin = _find_bun()
-            with log_path.open("ab") as logf:
-                subprocess.Popen(
-                    [bun_bin, str(DAEMON_SCRIPT)],
-                    cwd=str(PLUGIN_ROOT),
-                    stdin=subprocess.DEVNULL,
-                    stdout=logf,
-                    stderr=logf,
-                    start_new_session=True,
-                    env={**os.environ, "OMP_RUNTIME_STATE_DIR": str(state_dir)},
-                )
-
+            conn = _try_connect(state_dir)
+            if conn is not None:
+                return conn
+            _spawn_daemon(state_dir)
             deadline = time.monotonic() + 5.0
             while time.monotonic() < deadline:
-                s = _try_connect(sock_path)
-                if s is not None:
-                    return s
+                conn = _try_connect(state_dir)
+                if conn is not None:
+                    return conn
                 time.sleep(0.05)
         finally:
-            if fcntl is not None:
-                fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
-    raise RuntimeError(f"Timed out waiting for runtime daemon at {sock_path} (check {state_dir / 'daemon.log'}).")
+            _release_file_lock(lockf)
+    raise RuntimeError(f"Timed out waiting for runtime daemon in {state_dir} (check {state_dir / 'daemon.log'}).")
 
 
 def _send_request(req: dict[str, Any]) -> dict[str, Any]:
-    with _connect_or_start_daemon() as sock:
+    sock, token = _connect_or_start_daemon()
+    if token is not None:
+        req = {**req, "token": token}
+    with sock:
         sock.sendall((json.dumps(req, ensure_ascii=False) + "\n").encode("utf-8"))
         chunks: list[bytes] = []
         while True:

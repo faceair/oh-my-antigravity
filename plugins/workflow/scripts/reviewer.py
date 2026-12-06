@@ -28,11 +28,15 @@ def _resolve_codex_bin() -> str:
     found = shutil.which("codex")
     if found:
         return found
-    for cand in (
-        Path.home() / ".local" / "bin" / "codex",
+    candidates = [
+        Path.home() / ".local" / "bin" / ("codex.cmd" if os.name == "nt" else "codex"),
         Path("/opt/homebrew/bin/codex"),
         Path("/usr/local/bin/codex"),
-    ):
+    ]
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        candidates.insert(0, Path(appdata) / "npm" / "codex.cmd")
+    for cand in candidates:
         if cand.is_file():
             return str(cand)
     return "codex"
@@ -227,12 +231,18 @@ def _kill_proc_group(proc: subprocess.Popen[str], sig: int) -> None:
     try:
         if os.name != "nt":
             os.killpg(proc.pid, sig)
-        elif sig == signal.SIGTERM:
-            proc.terminate()
         else:
-            proc.kill()
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
     except OSError:
-        pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
 
 
 def run_codex(cmd: list[str], prompt: str, cwd: str | None = None) -> dict[str, Any]:
@@ -240,6 +250,7 @@ def run_codex(cmd: list[str], prompt: str, cwd: str | None = None) -> dict[str, 
         out_path = tf.name
 
     proc: subprocess.Popen[str] | None = None
+    sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
 
     def _on_signal(signum: int, _frame: Any) -> None:
         if proc is not None:
@@ -247,7 +258,7 @@ def run_codex(cmd: list[str], prompt: str, cwd: str | None = None) -> dict[str, 
             try:
                 proc.wait(timeout=1.5)
             except subprocess.TimeoutExpired:
-                _kill_proc_group(proc, signal.SIGKILL)
+                _kill_proc_group(proc, sigkill)
         raise SystemExit(128 + signum)
 
     prev_term = signal.signal(signal.SIGTERM, _on_signal)
@@ -267,7 +278,7 @@ def run_codex(cmd: list[str], prompt: str, cwd: str | None = None) -> dict[str, 
         try:
             stdout, stderr = proc.communicate(input=prompt, timeout=DEFAULT_TIMEOUT)
         except subprocess.TimeoutExpired:
-            _kill_proc_group(proc, signal.SIGKILL)
+            _kill_proc_group(proc, sigkill)
             proc.communicate()
             raise
 

@@ -1,10 +1,13 @@
 #!/usr/bin/env bun
 /**
  * On-demand background daemon for `agy-eval` CLI.
- * Listens on `<stateDir>/runtime.sock`, serves retained Python/JS eval kernels,
- * Chrome Relay `browser` prelude, and native desktop `computer` prelude,
- * evicts idle sessions after 30m, and auto-exits when completely idle.
+ * - POSIX: listens on Unix socket `<stateDir>/runtime.sock` (mode 0600).
+ * - Windows (or `OMP_RUNTIME_TRANSPORT=tcp`): listens on `127.0.0.1:0` with a
+ *   random per-daemon auth token written to `<stateDir>/runtime.endpoint.json`.
+ * Serves retained Python/JS eval kernels, Chrome Relay `browser`, and native
+ * desktop `computer`, evicts idle sessions after 30m, and auto-exits when idle.
  */
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
@@ -14,9 +17,21 @@ import { RuntimeSessionRouter, type RouterOptions } from "./session-router";
 const DAEMON_IDLE_EXIT_MS = 30 * 60 * 1000;
 const IDLE_CHECK_INTERVAL_MS = 60 * 1000;
 
+export type DaemonTransport = "unix" | "tcp";
+
+export interface DaemonOptions extends RouterOptions {
+	sockPath?: string;
+	endpointPath?: string;
+	transport?: DaemonTransport;
+	idleExitMs?: number;
+}
+
 export class RuntimeDaemon {
 	readonly router: RuntimeSessionRouter;
+	readonly transport: DaemonTransport;
 	readonly sockPath: string;
+	readonly endpointPath: string;
+	#authToken: string | null = null;
 	#server: net.Server | null = null;
 	#idleTimer: ReturnType<typeof setInterval> | null = null;
 	#lastRequestAt = Date.now();
@@ -24,9 +39,14 @@ export class RuntimeDaemon {
 	#shuttingDown = false;
 	#activeAborts = new Map<string, Set<AbortController>>();
 
-	constructor(options: RouterOptions & { sockPath?: string; idleExitMs?: number } = {}) {
+	constructor(options: DaemonOptions = {}) {
 		this.router = new RuntimeSessionRouter(options);
+		const envTransport = process.env.OMP_RUNTIME_TRANSPORT?.trim().toLowerCase();
+		this.transport =
+			options.transport ??
+			(envTransport === "tcp" || process.platform === "win32" ? "tcp" : "unix");
 		this.sockPath = options.sockPath ?? path.join(this.router.stateDir, "runtime.sock");
+		this.endpointPath = options.endpointPath ?? path.join(this.router.stateDir, "runtime.endpoint.json");
 		const idleExitMs = options.idleExitMs ?? DAEMON_IDLE_EXIT_MS;
 		if (idleExitMs > 0) {
 			this.#idleTimer = setInterval(() => {
@@ -64,12 +84,7 @@ export class RuntimeDaemon {
 		this.#activeAborts.delete(sessionId);
 	}
 
-	start(): string {
-		fs.mkdirSync(path.dirname(this.sockPath), { recursive: true, mode: 0o700 });
-		try {
-			fs.unlinkSync(this.sockPath);
-		} catch {}
-
+	#createServer(): net.Server {
 		const server = net.createServer(conn => {
 			let buf = "";
 			conn.setEncoding("utf8");
@@ -93,16 +108,53 @@ export class RuntimeDaemon {
 			conn.on("error", () => {});
 		});
 		server.on("error", () => {});
+		return server;
+	}
+
+	start(): string {
+		fs.mkdirSync(this.router.stateDir, { recursive: true, mode: 0o700 });
+		const server = this.#createServer();
+		this.#server = server;
+
+		if (this.transport === "tcp") {
+			const token = crypto.randomBytes(32).toString("hex");
+			this.#authToken = token;
+			server.listen(0, "127.0.0.1", () => {
+				const addr = server.address();
+				if (addr && typeof addr === "object") {
+					const tmp = `${this.endpointPath}.${process.pid}.tmp`;
+					const payload = JSON.stringify({
+						host: "127.0.0.1",
+						port: addr.port,
+						token,
+						pid: process.pid,
+					});
+					fs.writeFileSync(tmp, payload + "\n", { encoding: "utf8", mode: 0o600 });
+					fs.renameSync(tmp, this.endpointPath);
+				}
+			});
+			return this.endpointPath;
+		}
+
+		try {
+			fs.unlinkSync(this.sockPath);
+		} catch {}
 		server.listen(this.sockPath, () => {
 			try {
 				fs.chmodSync(this.sockPath, 0o600);
 			} catch {}
 		});
-		this.#server = server;
 		return this.sockPath;
 	}
 
 	async #handleMessage(msg: Record<string, unknown>, conn: net.Socket): Promise<void> {
+		if (this.#authToken !== null && msg.token !== this.#authToken) {
+			if (!conn.destroyed) {
+				conn.end(JSON.stringify({ ok: false, error: "Unauthorized" }) + "\n");
+			}
+			return;
+		}
+
 		this.#lastRequestAt = Date.now();
 		const op = msg.op;
 		const sessionId = typeof msg.sessionId === "string" && msg.sessionId.trim() ? msg.sessionId.trim() : "default";
@@ -209,6 +261,9 @@ export class RuntimeDaemon {
 		}
 		try {
 			fs.unlinkSync(this.sockPath);
+		} catch {}
+		try {
+			fs.unlinkSync(this.endpointPath);
 		} catch {}
 		await this.router.disposeAll();
 	}

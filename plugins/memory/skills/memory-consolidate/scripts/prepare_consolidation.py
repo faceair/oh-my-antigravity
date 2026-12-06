@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -109,8 +110,20 @@ def prune_missing_projects() -> list[dict[str, str]]:
                     ws = val
             except Exception:
                 pass
+        tmp_root = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
+        ws_norm = os.path.normcase(ws) if ws else ""
+        ws_slash = ws_norm.replace("\\", "/")
         is_tmp = d.name == "tmp" or (
-            bool(ws) and (ws == "/tmp" or ws.startswith("/tmp/") or ws.startswith("/private/tmp/"))
+            bool(ws)
+            and (
+                ws_slash in ("/tmp", "/private/tmp")
+                or ws_slash.startswith("/tmp/")
+                or ws_slash.startswith("/private/tmp/")
+                or ws_norm == tmp_root
+                or ws_norm.startswith(tmp_root + os.sep)
+                or "/appdata/local/temp/" in ws_slash
+                or ws_slash.endswith("/appdata/local/temp")
+            )
         )
         is_missing = bool(ws) and not Path(ws).is_dir()
         if is_tmp or is_missing:

@@ -43,10 +43,12 @@ def _read_prev_snapshot(path: Path) -> dict[str, Any]:
 def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        os.chmod(path.parent, 0o700)
+        if os.name != "nt":
+            os.chmod(path.parent, 0o700)
         fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
         try:
-            os.fchmod(fd, 0o600)
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False)
                 f.write("\n")
@@ -71,7 +73,29 @@ def _resolve_cwd_and_model(payload: dict[str, Any]) -> tuple[str, str]:
 
 
 def _notify_daemon(message: dict[str, Any]) -> None:
-    sock_path = _state_dir() / "runtime.sock"
+    state_dir = _state_dir()
+    use_tcp = (
+        os.environ.get("OMP_RUNTIME_TRANSPORT", "").strip().lower() == "tcp"
+        or os.name == "nt"
+        or not hasattr(socket, "AF_UNIX")
+    )
+    if use_tcp:
+        ep_path = state_dir / "runtime.endpoint.json"
+        if not ep_path.is_file():
+            return
+        try:
+            info = json.loads(ep_path.read_text(encoding="utf-8"))
+            payload = {**message, "token": str(info["token"])}
+            raw = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.settimeout(0.25)
+                s.connect((str(info["host"]), int(info["port"])))
+                s.sendall(raw)
+        except Exception:
+            pass
+        return
+
+    sock_path = state_dir / "runtime.sock"
     if not sock_path.exists():
         return
     raw = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")

@@ -7,7 +7,7 @@
 *把其他顶尖 Coding Agent 引以为傲的能力——以及它们还没有的杀手锏——一次性装进 [Antigravity](https://antigravity.google)。*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](./LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-38BDF8?style=flat-square)](#快速开始)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows-38BDF8?style=flat-square)](#快速开始)
 [![Plugins](https://img.shields.io/badge/Suite-Memory%20%C2%B7%20Runtime%20%C2%B7%20Workflow-FACC15?style=flat-square)](#四大核心能力)
 
 [English](./README.md) · **简体中文** · [四大能力](#四大核心能力) · [方案对比](#为什么-agy-eval-比基于-mcp-的浏览器与桌面方案更强) · [快速开始](#快速开始) · [可选配置](#可选配置与自动维护)
@@ -39,7 +39,7 @@ Claude Code、Cursor 都有记忆了，我们的记忆系统不仅全自动，�
 - **数据常驻内存，随问随算**：几百 MB 的日志、JSON/CSV、SQLite 数据库读进内存一次，后续对话直接接着过滤、算指标，秒级响应。
 - **自带运维与研发瑞士军刀**：开箱内置多机并发 `ssh(["ser", "airlab"], "...")`、并发代码搜索 `rg()`、并发构建测试 `checks()`（自动折叠长报错）、`sh()` 与 `http()`，一行代码同时巡检多台服务器或跑完全套检查。
 - **直接操控你「已登录」的真实 Chrome**：不用重启浏览器、不用重新扫码过 2FA，直接在日常 Chrome 后台静默开标签页操作内网后台或云控制台。
-- **macOS 后台「不抢鼠标」操控桌面 App**：你在前台正常写代码、聊微信，Agent 在后台通过系统无障碍树（AX）、原生菜单栏和截图自动点测 iOS 模拟器、Flutter/Electron 桌面端或系统软件——**不抢光标、不切焦点**。
+- **后台「不抢鼠标」操控原生桌面应用（支持 macOS / Linux / Windows）**：你在前台正常写代码、聊微信，Agent 在后台通过系统无障碍树（macOS `AXUIElement` / Linux X11·Wayland `AT-SPI` / Windows `UI Automation`）、原生菜单栏和截图自动点测模拟器、Flutter/Electron 桌面端或系统软件——**不抢光标、不切焦点**。
 
 ```python
 # agy-eval py：变量跨轮次常驻内存，多机并发 SSH 与检查 1 次调用搞定
@@ -49,7 +49,7 @@ print(checks(["go vet ./...", "go test ./internal/..."]))     # 并发跑检查�
 ```
 
 ```javascript
-// agy-eval js：同一段代码里操控已登录真实 Chrome + 后台 macOS 原生应用（1 次调用顶 8 轮 MCP）
+// agy-eval js：同一段代码里操控已登录真实 Chrome + 后台原生桌面应用（1 次调用顶 8 轮 MCP）
 const tab = await browser.open({ name: "ops", url: "https://dash.internal/deploys" });
 const status = await tab.evaluate(() => document.querySelector(".build-badge")?.textContent);
 
@@ -72,7 +72,7 @@ return { status, axTree };
 ### 🛡️ 3. 极速并行子代理调度 + 减法自检 + 异构 Codex 独立审查
 
 #### 我们的调度与双重把关是怎么运作的？
-1. **按文件租约无阻塞并发**：主模型拆清互不冲突的文件边界后，一次性并发派出多个极简 `flash` `worker` 同时施工（执行并行度与 git 提交解耦，绝不互相等）。
+1. **按文件租约全并发（默认 `flash` 档位——落地更快、极省额度）**：主模型只负责顶层设计与边界裁决，把大量读代码、改文件、跑测试的体力活全部并发卸给 **`flash` 档位的轻量 `worker`**——落地速度翻倍，同时省下宝贵的主模型高阶额度（执行并行度与 git 提交解耦，绝不互相等）。
 2. **主控驱动的「减法自检」（Post-Impl Self-Review）**：`worker` 第一回合只专注写完代码跑通测试；汇报后，主模型会单独发一条复审消息，强制 `worker` 对照自己的 `git diff` 做减法自检——拍平单次包装函数、收拢散落状态、删掉死代码与假测试。
 3. **跨模型异步独立裁判（`agy-reviewer`）**：在交付关键改动前，主模型通过原生后台任务并行拉起 `agy-reviewer`（跑完自动事件唤醒主线程，零轮询等待）：
    - 底层调用只读沙箱模式的 **OpenAI Codex**（⚠️ **需要你自己额外安装并登录 `codex` CLI**），用**完全不同的模型家族**打破同模型自审的思维盲区；
@@ -95,6 +95,7 @@ return { status, axTree };
 
 ## 快速开始
 
+**macOS / Linux：**
 ```bash
 git clone https://github.com/faceair/oh-my-antigravity.git
 cd oh-my-antigravity
@@ -106,15 +107,33 @@ cd oh-my-antigravity
 ./install.sh --with-browser-relay --with-automations --tz Asia/Shanghai
 ```
 
+**Windows（PowerShell）：**
+```powershell
+git clone https://github.com/faceair/oh-my-antigravity.git
+cd oh-my-antigravity
+
+# 一键安装全部插件（workflow / memory / runtime）
+.\install.ps1
+
+# 可选：同时部署真实 Chrome 扩展与每日/每周自动整理任务
+.\install.ps1 -WithBrowserRelay -WithAutomations -Tz Asia/Shanghai
+```
+
 > **前置要求：**
-> - **Python 3.9+** — 仅用标准库即可运行 `workflow` 与 `memory`（不装运行时可传 `./install.sh --skip-runtime`）。
-> - **[Bun](https://bun.sh) + [Rust](https://rustup.rs)** — 用于编译安装 `runtime`（`agy-eval`、Chrome Relay 与 macOS 桌面扩展）。
+> - **Python 3.9+** — 仅用标准库即可运行 `workflow` 与 `memory`（不装运行时可传 `--skip-runtime` / `-SkipRuntime`）。
+> - **[Bun](https://bun.sh) + [Rust](https://rustup.rs)** — 用于编译安装 `runtime`（`agy-eval`、Chrome Relay 与 macOS/Linux/Windows 原生桌面扩展）。
 > - **[Codex CLI](https://github.com/openai/codex)** *(可选，需用户自行配置)* — 如需使用 `agy-reviewer` 跨模型审查，需自行安装并完成登录（`npm i -g @openai/codex && codex login`）。
 
 一行命令检查就绪状态：
 ```bash
 agy-eval status
 ```
+
+> [!TIP]
+> **推荐模型搭配（速度 × 质量 × 额度最优解）：**
+> - **主模型（Main）**：在 Antigravity 中直接选 **`Gemini 4 Neon (Medium)`**——架构判断稳、响应干脆，不会每轮过度思考干等半天；
+> - **编码子代理（`worker`）**：自动走 **`flash`（`Gemini 4 Hydrogen`）**——极速并发落地与自检，不消耗昂贵的主模型额度；
+> - **独立审查（`agy-reviewer`）**：后台异步跑 **Codex** 做跨模型家族交叉兜底。
 
 ---
 
@@ -138,9 +157,9 @@ flowchart LR
 <details>
 <summary><b>1. 连接你的真实 Chrome（使用 <code>browser</code> 自动化时）</b></summary>
 
-1. 运行 `./install.sh --with-browser-relay`。
+1. 运行 `./install.sh --with-browser-relay`（macOS/Linux）或 `.\install.ps1 -WithBrowserRelay`（Windows）。
 2. 在 Chrome 打开 `chrome://extensions`，开启右上角**开发者模式**。
-3. 点击**加载已解压的扩展程序**，选择 `~/.gemini/omp-runtime/browser-relay/extension`。
+3. 点击**加载已解压的扩展程序**，选择 `~/.gemini/omp-runtime/browser-relay/extension`（Windows 下为 `%USERPROFILE%\.gemini\omp-runtime\browser-relay\extension`）。
 
 </details>
 
@@ -167,7 +186,7 @@ export REVIEWER_EFFORT="medium"       # low | medium | high | xhigh | max
 <details>
 <summary><b>4. 开启夜间记忆蒸馏与技能自动维护</b></summary>
 
-运行 `./install.sh --with-automations --tz Asia/Shanghai`，然后在 Antigravity 侧边栏的 **Automations** 面板开启这两个定时任务：
+运行 `./install.sh --with-automations --tz Asia/Shanghai`（Windows 下运行 `.\install.ps1 -WithAutomations -Tz Asia/Shanghai`），然后在 Antigravity 侧边栏的 **Automations** 面板开启这两个定时任务：
 - **Memory Consolidate**（每天 `03:00`）：把白天的零散对话浓缩成干净的项目 `MEMORY.md`，自动清理已删仓库。
 - **Skills Maintain**（每周日 `04:00`）：自动巡检全局与各项目的自动生成技能，合并重复碎片，绝不碰你自己的手写技能。
 

@@ -20,48 +20,12 @@ INJECTED_MARKER = "## Runtime (`runtime_eval`)"
 RULES_PATH = Path(__file__).resolve().parent.parent / "prompts" / "runtime_rules.md"
 
 
-def _is_parent_agent_message(obj: dict[str, Any]) -> bool:
-    if obj.get("type") != "SYSTEM_MESSAGE":
-        return False
-    content = str(obj.get("content") or "")
-    body = content.split("<SYSTEM_MESSAGE>\n", 1)[-1]
-    return body.startswith("[Message]") and "sender=" in body[:160]
-
-
-def _is_user_session(transcript_path: str | None, last_user_input: str | None = None) -> bool:
-    if isinstance(transcript_path, str) and transcript_path.strip():
-        p = Path(transcript_path.strip())
-        if p.is_file() and p.stat().st_size > 0:
-            try:
-                with p.open("r", encoding="utf-8", errors="replace") as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            obj = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if not isinstance(obj, dict):
-                            continue
-                        if _is_parent_agent_message(obj):
-                            return False
-                        if obj.get("type") == "USER_INPUT":
-                            return True
-                return False
-            except OSError:
-                pass
-    return bool(isinstance(last_user_input, str) and last_user_input.strip())
-
-
 def _maybe_build_rules_injection(payload: dict[str, Any], prev: dict[str, Any]) -> str | None:
     if payload.get("invocationNum", 0) != 0:
         return None
     if prev.get("rulesInjected"):
         return None
     transcript_path = payload.get("transcriptPath")
-    if not _is_user_session(transcript_path, payload.get("lastUserInput")):
-        return None
     if isinstance(transcript_path, str) and transcript_path.strip():
         p = Path(transcript_path.strip())
         if p.is_file():

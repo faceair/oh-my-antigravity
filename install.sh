@@ -133,7 +133,9 @@ else
 
   cp -f "$REPO_DIR/THIRD-PARTY-NOTICES.md" "$PLUGINS_DIR/runtime/THIRD-PARTY-NOTICES.md"
   find "$PLUGINS_DIR/runtime" -name '*.py' -exec chmod +x {} +
-  chmod +x "$PLUGINS_DIR/runtime/src/mcp-server.ts"
+  chmod +x "$PLUGINS_DIR/runtime/src/daemon.ts"
+  mkdir -p "$HOME/.local/bin"
+  ln -sf "$PLUGINS_DIR/runtime/scripts/eval_cli.py" "$HOME/.local/bin/agy-eval"
   (
     cd "$PLUGINS_DIR/runtime"
     "$BUN_BIN" install --offline --production >/dev/null 2>&1 || "$BUN_BIN" install --production
@@ -185,7 +187,7 @@ echo "Done! Installed plugins:"
 echo "  - $PLUGINS_DIR/workflow (CLI: $HOME/.local/bin/agy-reviewer)"
 echo "  - $PLUGINS_DIR/memory"
 if [[ "$RUNTIME_INSTALLED" -eq 1 ]]; then
-  echo "  - $PLUGINS_DIR/runtime"
+  echo "  - $PLUGINS_DIR/runtime (CLI: $HOME/.local/bin/agy-eval)"
 fi
 echo ""
 echo "Notes:"

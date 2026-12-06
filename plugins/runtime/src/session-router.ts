@@ -290,6 +290,10 @@ export class RuntimeSessionRouter {
 		});
 	}
 
+	activeSessionCount(): number {
+		return this.#activeSessionIds.size;
+	}
+
 	async disposeAll(): Promise<void> {
 		if (this.#reapTimer) {
 			clearInterval(this.#reapTimer);

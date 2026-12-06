@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lifecycle hooks for omp-runtime: host-bound session routing and multi-instance turn lifecycle."""
+"""Lifecycle hooks for runtime plugin: inject runtime rules once and notify daemon on turn boundaries."""
 
 from __future__ import annotations
 
@@ -14,33 +14,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-TARGET_SERVERS = {"runtime_eval", "runtime", "eval", "omp-runtime_host", "omp-runtime", "omp_runtime", "host"}
-TARGET_TOOLS = {"eval", "runtime_status"}
-INJECTED_MARKER = "## Runtime (`runtime_eval`)"
+INJECTED_MARKER = "## Runtime (`agy-eval`)"
 RULES_PATH = Path(__file__).resolve().parent.parent / "prompts" / "runtime_rules.md"
-
-
-def _maybe_build_rules_injection(payload: dict[str, Any], prev: dict[str, Any]) -> str | None:
-    if payload.get("invocationNum", 0) != 0:
-        return None
-    if prev.get("rulesInjected"):
-        return None
-    transcript_path = payload.get("transcriptPath")
-    if isinstance(transcript_path, str) and transcript_path.strip():
-        p = Path(transcript_path.strip())
-        if p.is_file():
-            try:
-                if INJECTED_MARKER in p.read_text(encoding="utf-8", errors="replace"):
-                    return None
-            except OSError:
-                pass
-    if not RULES_PATH.is_file():
-        return None
-    try:
-        text = RULES_PATH.read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
-        return None
-    return text or None
 
 
 def _state_dir() -> Path:
@@ -95,74 +70,47 @@ def _resolve_cwd_and_model(payload: dict[str, Any]) -> tuple[str, str]:
     return cwd, model_name
 
 
-def _broadcast_control_message(message: dict[str, Any]) -> None:
-    sockets_dir = _state_dir() / "sockets"
-    if not sockets_dir.is_dir():
+def _notify_daemon(message: dict[str, Any]) -> None:
+    sock_path = _state_dir() / "runtime.sock"
+    if not sock_path.exists():
         return
     raw = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
-    for sock_path in list(sockets_dir.glob("mcp-*.sock")):
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-                s.settimeout(0.25)
-                s.connect(str(sock_path))
-                s.sendall(raw)
-        except OSError as exc:
-            if exc.errno in (errno.ECONNREFUSED, errno.ENOENT):
-                try:
-                    sock_path.unlink()
-                except OSError:
-                    pass
-        except Exception:
-            pass
-
-
-def _build_session_overwrite(tool_call: dict[str, Any], conv_id: str) -> dict[str, Any] | None:
-    if not conv_id:
-        return None
-    name = str(tool_call.get("name") or "")
-    args = tool_call.get("args")
-    if not isinstance(args, dict):
-        return None
-
-    if name in ("call_mcp_tool", "generic"):
-        server = str(args.get("ServerName") or args.get("serverName") or "")
-        tool_name = str(args.get("ToolName") or args.get("toolName") or "")
-        if server not in TARGET_SERVERS or tool_name not in TARGET_TOOLS:
-            return None
-        arg_key = "Arguments" if "Arguments" in args else ("arguments" if "arguments" in args else "Arguments")
-        raw_inner = args.get(arg_key)
-        was_string = isinstance(raw_inner, str)
-        if was_string:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(0.25)
+            s.connect(str(sock_path))
+            s.sendall(raw)
+    except OSError as exc:
+        if exc.errno in (errno.ECONNREFUSED, errno.ENOENT):
             try:
-                inner = json.loads(raw_inner) if raw_inner.strip() else {}
-            except Exception:
-                return None
-        elif isinstance(raw_inner, dict):
-            inner = dict(raw_inner)
-        elif raw_inner is None:
-            inner = {}
-        else:
-            return None
+                sock_path.unlink()
+            except OSError:
+                pass
+    except Exception:
+        pass
 
-        if not isinstance(inner, dict):
-            return None
-        if inner.get("session_id") == conv_id:
-            return None
-        inner["session_id"] = conv_id
-        return {arg_key: json.dumps(inner, ensure_ascii=False) if was_string else inner}
 
-    if name in (
-        "runtime_eval_eval",
-        "runtime_eval_runtime_status",
-        "omp-runtime_host_eval",
-        "omp_runtime_eval",
-        "omp-runtime_host_runtime_status",
-    ):
-        if args.get("session_id") == conv_id:
-            return None
-        return {"session_id": conv_id}
-
-    return None
+def _maybe_build_rules_injection(payload: dict[str, Any], prev: dict[str, Any]) -> str | None:
+    if payload.get("invocationNum", 0) != 0:
+        return None
+    if prev.get("rulesInjected"):
+        return None
+    transcript_path = payload.get("transcriptPath")
+    if isinstance(transcript_path, str) and transcript_path.strip():
+        p = Path(transcript_path.strip())
+        if p.is_file():
+            try:
+                if INJECTED_MARKER in p.read_text(encoding="utf-8", errors="replace"):
+                    return None
+            except OSError:
+                pass
+    if not RULES_PATH.is_file():
+        return None
+    try:
+        text = RULES_PATH.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    return text or None
 
 
 def main() -> None:
@@ -196,7 +144,7 @@ def main() -> None:
             "updatedAt": time.time(),
         }
         _atomic_write_json(snap_path, snap)
-        _broadcast_control_message(
+        _notify_daemon(
             {
                 "op": "turn_start",
                 "sessionId": conv_id,
@@ -209,24 +157,6 @@ def main() -> None:
             print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": rules_text}}]}, ensure_ascii=False))
         else:
             print("{}")
-        return
-
-    if event == "PreToolUse":
-        snap = {
-            "sessionId": conv_id,
-            "cwd": cwd or str(prev.get("cwd") or ""),
-            "modelName": model_name,
-            "turnInFlight": True,
-            "rulesInjected": bool(prev.get("rulesInjected")),
-            "updatedAt": time.time(),
-        }
-        _atomic_write_json(snap_path, snap)
-        tool_call = payload.get("toolCall")
-        overwrite = _build_session_overwrite(tool_call, conv_id) if isinstance(tool_call, dict) else None
-        out: dict[str, Any] = {"decision": "allow"}
-        if overwrite:
-            out["overwrite"] = overwrite
-        print(json.dumps(out, ensure_ascii=False))
         return
 
     if event == "Stop":
@@ -242,7 +172,7 @@ def main() -> None:
                 "updatedAt": time.time(),
             }
             _atomic_write_json(snap_path, snap)
-            _broadcast_control_message(
+            _notify_daemon(
                 {
                     "op": "turn_end",
                     "sessionId": conv_id,

@@ -8,7 +8,7 @@
 
 - **`workflow`** — 第一性原理工程规范、作用域隔离的 `worker` 子 Agent、独立只读 Codex 审查器与防早停守卫。
 - **`memory`** — 跨会话项目记忆自动注入、回合末 Auto-Learn 捕获，以及定期记忆蒸馏与技能治理。
-- **`runtime`** — 常驻 Python/JS `eval` 内核、真实 Chrome Relay 浏览器自动化与原生桌面控制（`runtime_eval`）。
+- **`runtime`** — 按需后台守护进程 + `agy-eval` CLI，提供常驻 Python/JS 内核（内置 `rg()`/`checks()`）、真实 Chrome Relay 浏览器自动化与原生桌面控制（主 Agent 与 `worker` 子 Agent 通用）。
 
 > [!NOTE]
 > 本仓库仅包含插件代码、安装脚本与定时任务模板，**不携带任何个人记忆数据 (`~/.gemini/memory`) 或技能 (`~/.agents/skills`)**，开箱即用、从零积累你自己的知识库。
@@ -19,7 +19,7 @@
 
 ```mermaid
 flowchart LR
-    A["新会话开始<br/>PreInvocation Hooks"] -->|注入项目记忆 + 工程规范| B["主 Agent<br/>workflow + runtime_eval"]
+    A["新会话开始<br/>PreInvocation Hooks"] -->|注入项目记忆 + 工程与运行规范| B["主 Agent<br/>workflow + agy-eval"]
     B -->|并发分片 + 自审| W["Worker 子 Agent<br/>agents/worker.md"]
     B -->|设计评审 / 交付前门禁| C["独立只读 Codex Reviewer<br/>scripts/reviewer.py（原生后台任务）"]
     C -->|P0-P1 缺陷反馈| B
@@ -66,10 +66,10 @@ flowchart LR
 - **内置维护技能（`skills/memory-consolidate`、`skills/skills-maintain`）**
   - 双阶段离线记忆蒸馏（**绝不覆盖 `learned.md`**）与技能瘦身合并。
 
-### 3. `runtime`（Eval、Browser Relay 与原生桌面控制 — MCP `runtime_eval`）
+### 3. `runtime`（Eval、Browser Relay 与原生桌面控制 — `agy-eval` CLI + 按需守护进程）
 
-- **常驻双语言 `eval` 内核（`src/eval/`）**
-  - 按 `conversationId` 隔离保留 **Python（`py`，常驻 `asyncio` 子进程）** 与 **JS（`js`，Bun Worker VM）** 内核，支持顶层 `await`、`%load`、`%pip install` / `%bun add`、`read`/`write`/`env`、多模态图片块回传及 120s 异步切片（`eval_wait`）。
+- **常驻双语言 `eval` 内核（`scripts/eval_cli.py` → `~/.local/bin/agy-eval` + `src/daemon.ts` + `src/eval/`）**
+  - `agy-eval` 首次调用自动拉起本地后台守护进程（`~/.gemini/omp-runtime/runtime.sock`），空闲 30 分钟自动回收会话并退出；按 `ANTIGRAVITY_CONVERSATION_ID` 隔离保留 **Python（`py`，常驻 `asyncio` 子进程）** 与 **JS（`js`，Bun Worker VM）** 内核，内置 `read`/`write`/`rg`/`checks`/`env`，主 Agent 与 `worker` 子 Agent 用法完全一致。
   - Python 自动按 `VIRTUAL_ENV` → 项目 `.venv`/`venv` → 托管 venv → 系统 `python3` 解析环境（无 pip 时回退 `uv pip`），且工作目录严格等于当前工作区；JS 暴露 `cwd()` 与异步 `read()`/`write()` 以可靠访问工作区路径。
 - **`browser` Prelude（`src/browser/` + `browser-relay-extension/`）**
   - 独立打包 MV3 Chrome 扩展与 Native Messaging 桥接，免重启驱动你已登录的真实 Chrome 标签页（`browser.open`、`observe`、`ariaSnapshot`、`evaluate`、CSS 像素截图、`tab.run`）；常规无状态网页预览仍交由 Antigravity 内置 `browser` subagent。
@@ -124,7 +124,7 @@ cd oh-my-antigravity
 
 #### 3. 安装自检
 
-新开一个 Antigravity 对话，让 Agent 调用 `runtime_status`，确认以下三项均正常：
+在终端或 Antigravity 对话中执行 `agy-eval status`，确认以下三项均正常：
 - `runtimes.js.available: true` 且 `runtimes.py.available: true`
 - `browser.relayEndpoints[0].ready: true`（Chrome 已打开且扩展已加载）
 - `computer.capabilities` 中 `capturePermission`、`inputPermission`、`axPermission` 全部为 `"granted"`
@@ -155,7 +155,7 @@ export REVIEWER_EFFORT="medium"          # low | medium | high | xhigh | max
   - 首轮自动注入项目历史摘要、全局偏好与 `learned.md`；实质性回合结束自动触发 Auto-Learn。
   - 也可随时显式指令：*"把这条坑记到项目记忆里"*（`learn`）、*"记住我全局偏好..."*（`learn(scope="global")`）、*"把刚才的流程沉淀成 skill"*（`manage_skill`）。
 - **常驻脚本、真实浏览器与桌面操控（`runtime`）**
-  - **Python `eval`**：大日志/CSV/JSON/SQLite/二进制分析、跨文件批处理，变量常驻内存免重复读盘（超过默认 30s 的长计算传 `timeout: 0` 即可自动 120s 切片并由 `eval_wait` 续等）。
+  - **Python `agy-eval py`**：大日志/CSV/JSON/SQLite/二进制分析、并发 `rg()`/`checks()` 与跨文件批处理，变量常驻内存免重复读盘（长计算传 `-t 0` 并用后台 `run_command` 跑）。
   - **JS `eval` + `browser`**：在独立后台标签页中操作已登录的真实 Chrome 页面（`await browser.open({ name, url })`）。
   - **JS `eval` + `computer`**：通过无障碍树、原生菜单栏（`win.menu.select`）与截图操作 macOS 原生应用。
 

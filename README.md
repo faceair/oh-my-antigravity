@@ -8,7 +8,7 @@ A self-hosted suite of engineering plugins for [Antigravity](https://antigravity
 
 - **`workflow`** — First-principles engineering rules, scoped `worker` subagent, independent read-only Codex reviewer, and unfinished-steps guard.
 - **`memory`** — Cross-session project memory injection, end-of-turn Auto-Learn capture, and scheduled consolidation/maintenance skills.
-- **`runtime`** — Retained Python/JS `eval` kernels, real-Chrome Browser Relay automation, and native desktop Computer Use (`runtime_eval`).
+- **`runtime`** — On-demand background daemon + `agy-eval` CLI for retained Python/JS kernels (`rg()`/`checks()`), real-Chrome Browser Relay automation, and native desktop Computer Use (works in both Main and subagents).
 
 > [!NOTE]
 > This repository ships only plugin code, installer, and automation templates. **No personal memory (`~/.gemini/memory`) or skills (`~/.agents/skills`) are included**—you start with a clean slate.
@@ -19,7 +19,7 @@ A self-hosted suite of engineering plugins for [Antigravity](https://antigravity
 
 ```mermaid
 flowchart LR
-    A["New Session<br/>PreInvocation Hooks"] -->|Project memory + workflow rules| B["Main Agent<br/>workflow + runtime_eval"]
+    A["New Session<br/>PreInvocation Hooks"] -->|Project memory + workflow + runtime rules| B["Main Agent<br/>workflow + agy-eval"]
     B -->|Scoped slices + Post-Impl Self-Review| W["Worker Subagent<br/>agents/worker.md"]
     B -->|Design / Pre-Delivery Gate| C["Read-Only Codex Reviewer<br/>scripts/reviewer.py (async bg task)"]
     C -->|P0-P1 Findings| B
@@ -66,10 +66,10 @@ flowchart LR
 - **Maintenance Skills (`skills/memory-consolidate`, `skills/skills-maintain`)**
   - Two-phase offline memory distillation (never overwrites `learned.md`) and skill footprint auditing/cluster merging.
 
-### 3. `runtime` (Eval, Browser Relay & Computer Use — MCP `runtime_eval`)
+### 3. `runtime` (Eval, Browser Relay & Computer Use — `agy-eval` CLI + On-Demand Daemon)
 
-- **Retained Dual-Language `eval` Kernels (`src/eval/`)**
-  - Per-conversation **Python (`py`, `asyncio` subprocess)** and **JS (`js`, Bun Worker VM)** kernels with top-level `await`, `%load`, `%pip install` / `%bun add`, `read`/`write`/`env`, inline image blocks, and 120s async slicing via `eval_wait`.
+- **Retained Dual-Language `eval` Kernels (`scripts/eval_cli.py` → `~/.local/bin/agy-eval` + `src/daemon.ts` + `src/eval/`)**
+  - On-demand local daemon (`~/.gemini/omp-runtime/runtime.sock`) auto-started by `agy-eval`, auto-evicting idle sessions and exiting after 30 minutes of inactivity. Per-conversation **Python (`py`, `asyncio` subprocess)** and **JS (`js`, Bun Worker VM)** kernels with top-level `await`, `%load`, `%pip install` / `%bun add`, `read`/`write`/`rg`/`checks`/`env`, usable identically from Main and `worker` subagents.
   - Python resolves environments automatically (`VIRTUAL_ENV` → project `.venv`/`venv` → managed venv → system `python3`, falling back to `uv pip` when `pip` is absent) and runs in the active workspace `cwd`. JS exposes `cwd()` alongside async `read()`/`write()` for workspace-relative paths.
 - **`browser` Prelude (`src/browser/` + `browser-relay-extension/`)**
   - Standalone MV3 Chrome extension + Native Messaging host to drive real logged-in Chrome tabs (`browser.open`, `observe`, `ariaSnapshot`, `evaluate`, CSS-pixel screenshots, `tab.run`), leaving ordinary isolated previews to Antigravity's built-in `browser` subagent.
@@ -124,7 +124,7 @@ Open **System Settings → Privacy & Security** and grant **Antigravity** both p
 
 #### 3. Verify Installation
 
-Start a new Antigravity conversation and ask it to run `runtime_status`. Confirm:
+Run `agy-eval status` in a terminal or Antigravity session. Confirm:
 - `runtimes.js.available: true` and `runtimes.py.available: true`
 - `browser.relayEndpoints[0].ready: true` (when Chrome is open with the extension loaded)
 - `computer.capabilities`: `capturePermission`, `inputPermission`, and `axPermission` are all `"granted"`
@@ -155,7 +155,7 @@ Most capabilities activate **automatically**:
   - Turn 1 automatically injects project summary, global preferences, and recent `learned.md` lessons; substantive turns trigger Auto-Learn on stop.
   - Explicitly say *"Remember this quirk in project memory"* (`learn`), *"Remember globally that..."* (`learn(scope="global")`), or *"Turn this runbook into a skill"* (`manage_skill`).
 - **Stateful Eval, Real Chrome & Desktop (`runtime`)**
-  - **Python `eval`** handles large logs, CSV/JSON/SQLite/binary analysis, and multi-file scripts while keeping data in memory across cells (pass `timeout: 0` for computations longer than the 30s default so they slice into `eval_wait`).
+  - **Python `agy-eval py`** handles large logs, CSV/JSON/SQLite/binary analysis, batched `rg()`/`checks()`, and multi-file scripts while keeping data in memory across cells (pass `-t 0` for long jobs and run via background `run_command`).
   - **JS `eval` + `browser`** automates authenticated pages in your real Chrome via dedicated background tabs (`await browser.open({ name, url })`).
   - **JS `eval` + `computer`** controls native macOS apps via AX trees, native menu bars (`win.menu.select`), and screenshots.
 

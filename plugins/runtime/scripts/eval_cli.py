@@ -10,6 +10,10 @@ from __future__ import annotations
 import argparse
 import base64
 import errno
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
 import json
 import os
 import shutil
@@ -71,26 +75,38 @@ def _connect_or_start_daemon() -> socket.socket:
         return s
 
     state_dir.mkdir(parents=True, exist_ok=True)
-    log_path = state_dir / "daemon.log"
-    bun_bin = _find_bun()
-    with log_path.open("ab") as logf:
-        subprocess.Popen(
-            [bun_bin, str(DAEMON_SCRIPT)],
-            cwd=str(PLUGIN_ROOT),
-            stdin=subprocess.DEVNULL,
-            stdout=logf,
-            stderr=logf,
-            start_new_session=True,
-            env={**os.environ, "OMP_RUNTIME_STATE_DIR": str(state_dir)},
-        )
+    lock_path = state_dir / "daemon.lock"
+    with lock_path.open("a+") as lockf:
+        if fcntl is not None:
+            fcntl.flock(lockf.fileno(), fcntl.LOCK_EX)
+        try:
+            s = _try_connect(sock_path)
+            if s is not None:
+                return s
 
-    deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline:
-        s = _try_connect(sock_path)
-        if s is not None:
-            return s
-        time.sleep(0.05)
-    raise RuntimeError(f"Timed out waiting for runtime daemon at {sock_path} (check {log_path}).")
+            log_path = state_dir / "daemon.log"
+            bun_bin = _find_bun()
+            with log_path.open("ab") as logf:
+                subprocess.Popen(
+                    [bun_bin, str(DAEMON_SCRIPT)],
+                    cwd=str(PLUGIN_ROOT),
+                    stdin=subprocess.DEVNULL,
+                    stdout=logf,
+                    stderr=logf,
+                    start_new_session=True,
+                    env={**os.environ, "OMP_RUNTIME_STATE_DIR": str(state_dir)},
+                )
+
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                s = _try_connect(sock_path)
+                if s is not None:
+                    return s
+                time.sleep(0.05)
+        finally:
+            if fcntl is not None:
+                fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
+    raise RuntimeError(f"Timed out waiting for runtime daemon at {sock_path} (check {state_dir / 'daemon.log'}).")
 
 
 def _send_request(req: dict[str, Any]) -> dict[str, Any]:

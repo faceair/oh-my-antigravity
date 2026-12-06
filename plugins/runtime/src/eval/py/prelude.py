@@ -309,6 +309,7 @@ if "__omp_prelude_loaded__" not in globals():
         host: str | list[str],
         cmd: str,
         *,
+        input: str | None = None,
         timeout: float = 60,
         max_chars: int = 8000,
         check: bool = False,
@@ -323,7 +324,7 @@ if "__omp_prelude_loaded__" not in globals():
 
         def _one(h: str) -> str:
             argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", h, cmd]
-            out = sh(argv, timeout=timeout, max_chars=per_cap, check=check)
+            out = sh(argv, input=input, timeout=timeout, max_chars=per_cap, check=check)
             return f"### {h}\n{out}" if len(hosts) > 1 else out
 
         if len(hosts) == 1:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreInvocation hook: record user session once and inject project memory within token budget."""
+"""PreInvocation hook: record user session and inject project memory once per compaction epoch."""
 
 from __future__ import annotations
 
@@ -16,28 +16,59 @@ MEMORY_MD_FALLBACK_CAP = 8000
 INJECTED_MARKER = "# Memory Guidance"
 
 
-def _already_injected(memory_root: Path, conversation_id: str | None, transcript_path: str | None) -> bool:
+def _transcript_epoch_state(transcript_path: str | None, marker: str) -> tuple[int, bool]:
+    """Return (checkpoint_count, has_marker_after_last_checkpoint) from transcript.jsonl."""
+    if not isinstance(transcript_path, str) or not transcript_path.strip():
+        return 0, False
+    p = Path(transcript_path.strip())
+    if not p.is_file():
+        return 0, False
+    checkpoints = 0
+    has_marker = False
+    try:
+        with p.open("r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"CHECKPOINT"' not in line and '"SYSTEM_MESSAGE"' not in line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                step_type = obj.get("type")
+                if step_type == "CHECKPOINT":
+                    checkpoints += 1
+                    has_marker = False
+                elif step_type == "SYSTEM_MESSAGE" and marker in str(obj.get("content") or ""):
+                    has_marker = True
+    except OSError:
+        pass
+    return checkpoints, has_marker
+
+
+def _epoch_key(conversation_id: str, epoch: int) -> str:
+    return f"{conversation_id}:{epoch}"
+
+
+def _already_injected(memory_root: Path, conversation_id: str | None, epoch: int, has_marker: bool) -> bool:
+    if has_marker:
+        return True
     if conversation_id:
         state_file = memory_root / "state" / "injected_sessions.json"
         if state_file.is_file():
             try:
                 data = json.loads(state_file.read_text(encoding="utf-8"))
-                if isinstance(data, list) and conversation_id in data:
-                    return True
+                if isinstance(data, list):
+                    key = _epoch_key(conversation_id, epoch)
+                    if key in data or (epoch == 0 and conversation_id in data):
+                        return True
             except Exception:
-                pass
-    if isinstance(transcript_path, str) and transcript_path.strip():
-        p = Path(transcript_path.strip())
-        if p.is_file():
-            try:
-                if INJECTED_MARKER in p.read_text(encoding="utf-8", errors="replace"):
-                    return True
-            except OSError:
                 pass
     return False
 
 
-def _mark_injected(memory_root: Path, conversation_id: str | None) -> None:
+def _mark_injected(memory_root: Path, conversation_id: str | None, epoch: int) -> None:
     if not conversation_id:
         return
     state_file = memory_root / "state" / "injected_sessions.json"
@@ -47,8 +78,9 @@ def _mark_injected(memory_root: Path, conversation_id: str | None) -> None:
             loaded = json.loads(state_file.read_text(encoding="utf-8"))
             if isinstance(loaded, list):
                 data = [x for x in loaded if isinstance(x, str)]
-        if conversation_id not in data:
-            data.append(conversation_id)
+        key = _epoch_key(conversation_id, epoch)
+        if key not in data:
+            data.append(key)
         if len(data) > 500:
             data = data[-500:]
         state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -138,34 +170,36 @@ def main() -> None:
         print("{}")
         return
 
-    if payload.get("invocationNum", 0) != 0:
-        print("{}")
-        return
-
     memory_root = get_memory_root()
     workspace_paths = payload.get("workspacePaths") or []
     cwd = payload.get("cwd")
     conversation_id = payload.get("conversationId")
     transcript_path = payload.get("transcriptPath")
+    epoch, has_marker = _transcript_epoch_state(transcript_path, INJECTED_MARKER)
+
+    if epoch == 0 and payload.get("invocationNum", 0) != 0:
+        print("{}")
+        return
+
+    if _already_injected(memory_root, conversation_id, epoch, has_marker):
+        print("{}")
+        return
 
     if not is_user_session(transcript_path, payload.get("lastUserInput")):
         print("{}")
         return
 
-    if _already_injected(memory_root, conversation_id, transcript_path):
-        print("{}")
-        return
-
     workspace, project_dir = resolve_project_dir(workspace_paths, cwd, memory_root)
-    record_session(
-        conversation_id,
-        workspace,
-        transcript_path,
-        "PreInvocation",
-        memory_root,
-        project_name=project_dir.name if project_dir else None,
-    )
-    _mark_injected(memory_root, conversation_id)
+    if epoch == 0:
+        record_session(
+            conversation_id,
+            workspace,
+            transcript_path,
+            "PreInvocation",
+            memory_root,
+            project_name=project_dir.name if project_dir else None,
+        )
+    _mark_injected(memory_root, conversation_id, epoch)
 
     global_mem = _read_nonempty(memory_root / "global" / "MEMORY.md")
 

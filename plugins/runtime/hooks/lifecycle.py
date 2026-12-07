@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lifecycle hooks for runtime plugin: inject runtime rules once and notify daemon on turn boundaries."""
+"""Lifecycle hooks for runtime plugin: inject runtime rules once per compaction epoch and notify daemon on turn boundaries."""
 
 from __future__ import annotations
 
@@ -114,27 +114,60 @@ def _notify_daemon(message: dict[str, Any]) -> None:
         pass
 
 
-def _maybe_build_rules_injection(payload: dict[str, Any], prev: dict[str, Any]) -> str | None:
-    if payload.get("invocationNum", 0) != 0:
-        return None
-    if prev.get("rulesInjected"):
-        return None
-    transcript_path = payload.get("transcriptPath")
-    if isinstance(transcript_path, str) and transcript_path.strip():
-        p = Path(transcript_path.strip())
-        if p.is_file():
-            try:
-                if INJECTED_MARKER in p.read_text(encoding="utf-8", errors="replace"):
-                    return None
-            except OSError:
-                pass
+def _transcript_epoch_state(transcript_path: Any, marker: str) -> tuple[int, bool]:
+    """Return (checkpoint_count, has_marker_after_last_checkpoint) from transcript.jsonl."""
+    if not isinstance(transcript_path, str) or not transcript_path.strip():
+        return 0, False
+    p = Path(transcript_path.strip())
+    if not p.is_file():
+        return 0, False
+    checkpoints = 0
+    has_marker = False
+    try:
+        with p.open("r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"CHECKPOINT"' not in line and '"SYSTEM_MESSAGE"' not in line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                step_type = obj.get("type")
+                if step_type == "CHECKPOINT":
+                    checkpoints += 1
+                    has_marker = False
+                elif step_type == "SYSTEM_MESSAGE" and marker in str(obj.get("content") or ""):
+                    has_marker = True
+    except OSError:
+        pass
+    return checkpoints, has_marker
+
+
+def _prev_injected_epoch(prev: dict[str, Any]) -> int:
+    raw = prev.get("rulesInjectedEpoch")
+    if isinstance(raw, int):
+        return raw
+    return 0 if prev.get("rulesInjected") else -1
+
+
+def _maybe_build_rules_injection(payload: dict[str, Any], prev: dict[str, Any]) -> tuple[str | None, int]:
+    prev_epoch = _prev_injected_epoch(prev)
+    epoch, has_marker = _transcript_epoch_state(payload.get("transcriptPath"), INJECTED_MARKER)
+    if epoch == 0 and payload.get("invocationNum", 0) != 0:
+        return None, prev_epoch
+    if has_marker or prev_epoch >= epoch:
+        return None, max(prev_epoch, epoch if has_marker else prev_epoch)
     if not RULES_PATH.is_file():
-        return None
+        return None, prev_epoch
     try:
         text = RULES_PATH.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
-        return None
-    return text or None
+        return None, prev_epoch
+    if not text:
+        return None, prev_epoch
+    return text, epoch
 
 
 def main() -> None:
@@ -157,14 +190,15 @@ def main() -> None:
     if event == "PreInvocation":
         prev_in_flight = bool(prev.get("turnInFlight"))
         begin_turn = not prev_in_flight
-        rules_text = _maybe_build_rules_injection(payload, prev)
+        rules_text, injected_epoch = _maybe_build_rules_injection(payload, prev)
 
         snap = {
             "sessionId": conv_id,
             "cwd": cwd or str(prev.get("cwd") or ""),
             "modelName": model_name,
             "turnInFlight": True,
-            "rulesInjected": bool(prev.get("rulesInjected") or rules_text),
+            "rulesInjected": injected_epoch >= 0,
+            "rulesInjectedEpoch": injected_epoch,
             "updatedAt": time.time(),
         }
         _atomic_write_json(snap_path, snap)
@@ -193,6 +227,7 @@ def main() -> None:
                 "modelName": model_name,
                 "turnInFlight": False,
                 "rulesInjected": bool(prev.get("rulesInjected")),
+                "rulesInjectedEpoch": _prev_injected_epoch(prev),
                 "updatedAt": time.time(),
             }
             _atomic_write_json(snap_path, snap)

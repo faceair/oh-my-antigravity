@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreInvocation hook: inject Engineering Workflow rules once on top-level user sessions only."""
+"""PreInvocation hook: inject Engineering Workflow rules once per compaction epoch on top-level user sessions."""
 
 from __future__ import annotations
 
@@ -53,28 +53,59 @@ def _is_user_session(transcript_path: str | None, last_user_input: str | None = 
     return bool(isinstance(last_user_input, str) and last_user_input.strip())
 
 
-def _already_injected(conversation_id: str | None, transcript_path: str | None) -> bool:
+def _transcript_epoch_state(transcript_path: str | None, marker: str) -> tuple[int, bool]:
+    """Return (checkpoint_count, has_marker_after_last_checkpoint) from transcript.jsonl."""
+    if not isinstance(transcript_path, str) or not transcript_path.strip():
+        return 0, False
+    p = Path(transcript_path.strip())
+    if not p.is_file():
+        return 0, False
+    checkpoints = 0
+    has_marker = False
+    try:
+        with p.open("r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"CHECKPOINT"' not in line and '"SYSTEM_MESSAGE"' not in line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                step_type = obj.get("type")
+                if step_type == "CHECKPOINT":
+                    checkpoints += 1
+                    has_marker = False
+                elif step_type == "SYSTEM_MESSAGE" and marker in str(obj.get("content") or ""):
+                    has_marker = True
+    except OSError:
+        pass
+    return checkpoints, has_marker
+
+
+def _epoch_key(conversation_id: str, epoch: int) -> str:
+    return f"{conversation_id}:{epoch}"
+
+
+def _already_injected(conversation_id: str | None, epoch: int, has_marker: bool) -> bool:
+    if has_marker:
+        return True
     if conversation_id:
         sf = _state_path()
         if sf.is_file():
             try:
                 data = json.loads(sf.read_text(encoding="utf-8"))
-                if isinstance(data, list) and conversation_id in data:
-                    return True
+                if isinstance(data, list):
+                    key = _epoch_key(conversation_id, epoch)
+                    if key in data or (epoch == 0 and conversation_id in data):
+                        return True
             except Exception:
-                pass
-    if isinstance(transcript_path, str) and transcript_path.strip():
-        p = Path(transcript_path.strip())
-        if p.is_file():
-            try:
-                if INJECTED_MARKER in p.read_text(encoding="utf-8", errors="replace"):
-                    return True
-            except OSError:
                 pass
     return False
 
 
-def _mark_injected(conversation_id: str | None) -> None:
+def _mark_injected(conversation_id: str | None, epoch: int) -> None:
     if not conversation_id:
         return
     sf = _state_path()
@@ -84,8 +115,9 @@ def _mark_injected(conversation_id: str | None) -> None:
             loaded = json.loads(sf.read_text(encoding="utf-8"))
             if isinstance(loaded, list):
                 data = [x for x in loaded if isinstance(x, str)]
-        if conversation_id not in data:
-            data.append(conversation_id)
+        key = _epoch_key(conversation_id, epoch)
+        if key not in data:
+            data.append(key)
         if len(data) > 500:
             data = data[-500:]
         sf.parent.mkdir(parents=True, exist_ok=True)
@@ -101,18 +133,21 @@ def main() -> None:
         print("{}")
         return
 
-    if payload.get("invocationNum", 0) != 0:
-        print("{}")
-        return
-
     conversation_id = payload.get("conversationId")
     transcript_path = payload.get("transcriptPath")
+    epoch, has_marker = _transcript_epoch_state(transcript_path, INJECTED_MARKER)
 
-    if not _is_user_session(transcript_path, payload.get("lastUserInput")):
+    # On initial epoch (no compaction yet), only inject on invocationNum == 0.
+    # After compaction (epoch > 0), allow immediate re-injection even mid-turn.
+    if epoch == 0 and payload.get("invocationNum", 0) != 0:
         print("{}")
         return
 
-    if _already_injected(conversation_id, transcript_path):
+    if _already_injected(conversation_id, epoch, has_marker):
+        print("{}")
+        return
+
+    if not _is_user_session(transcript_path, payload.get("lastUserInput")):
         print("{}")
         return
 
@@ -130,7 +165,7 @@ def main() -> None:
         print("{}")
         return
 
-    _mark_injected(conversation_id)
+    _mark_injected(conversation_id, epoch)
     output = {
         "injectSteps": [
             {

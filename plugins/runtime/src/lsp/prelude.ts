@@ -1,4 +1,4 @@
-import type { EvalPrelude, PreludeInvokeContext, ToolResult } from "../contracts";
+import { type EvalPrelude, type PreludeInvokeContext, ToolAbortError, ToolError, type ToolResult } from "../contracts";
 import type { LspManager, LspRequest } from "./manager";
 
 const LSP_PRELUDE_JS = `
@@ -97,7 +97,13 @@ export function createLspPrelude(manager: LspManager): EvalPrelude {
 				all: typeof p.all === "boolean" ? p.all : undefined,
 				actionIndex: typeof p.actionIndex === "number" ? p.actionIndex : undefined,
 			};
-			const data = await manager.handle(req);
+			let data: Record<string, unknown>;
+			try {
+				data = await manager.handle(req);
+			} catch (err) {
+				if (err instanceof ToolError || err instanceof ToolAbortError) throw err;
+				throw new ToolError(err instanceof Error ? err.message : String(err));
+			}
 			const text = typeof data.text === "string" ? data.text : JSON.stringify(data, null, 2);
 			return {
 				content: [{ type: "text", text }],

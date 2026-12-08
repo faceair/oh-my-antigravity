@@ -36,7 +36,7 @@ Main stays on the primary model for design, shared contracts, diff verification,
   5. **Stop & report** rule: stop and report back after 2 failed fix attempts, on a falsified premise, or if an out-of-scope file must be edited.
 - **Reuse First**: Before spawning, check idle `worker` subagents and resume overlapping domains (research → edits, review/test fixes, next-unit deltas) via `send_message` with updated bounds/leases. Spawn fresh for unrelated domains, exhausted context, or when concurrent builds need `Workspace: "share"` over `inherit`.
 
-### 2. Post-Impl Self-Review Turn
+### 2. Self-Review Turn
 Keep the implementation turn focused solely on building and verifying. After any implementing subagent finishes a substantive code change (skip only for read-only research or trivial <~30-line edits), Main sends a follow-up `send_message` instructing it to audit its `git diff`, fix findings directly, and re-run verification—regardless of whether the `reviewer` gate runs afterward:
 - **KISS & Flatten**: Strip implementation-time scaffolding—flatten single-use wrappers, pass-through plumbing, and over-engineered abstractions so the primary path reads straight through.
 - **Cohesion & Boundaries**: Co-locate state mutations and invariants on the owning domain type (not scattered helpers), with clean layer boundaries and idioms matching surrounding code.
@@ -45,7 +45,7 @@ Keep the implementation turn focused solely on building and verifying. After any
 ### 3. `reviewer` Gate (`agy-reviewer` CLI in `$PATH`)
 - **When to Run**:
   - **Skip** only for doc/config/comment tweaks or self-contained leaf fixes (<~30 lines, narrow blast radius, fully verified by local tests).
-  - **Run** (after Post-Impl Self-Review and before commit/delivery, tracked in `update_steps`) for changes to shared/core logic with wide fan-out, multi-file refactors, schema/API cutovers, high-risk invariants (protocols, concurrency, persistence, auth, state machines), or whenever affected callers/tests cannot be run locally.
+  - **Run** (after Self-Review and before commit/delivery, tracked in `update_steps`) for changes to shared/core logic with wide fan-out, multi-file refactors, schema/API cutovers, high-risk invariants (protocols, concurrency, persistence, auth, state machines), or whenever affected callers/tests cannot be run locally.
   - Also use early (`-m design`) for competing designs, or mid-flight (`-m triage`) after 2 failed fix attempts.
 - **How to Call (Event-Driven Background Tasks)**:
   - Launch `agy-reviewer [-m design|review|triage] <<'EOF' ... EOF` via `run_command(..., WaitMsBeforeAsync=500)`. Zero flags are required (`cwd` and conversation history are auto-detected from env), and exit **automatically wakes Main**—never poll in a loop.

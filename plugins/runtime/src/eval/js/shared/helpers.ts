@@ -303,11 +303,12 @@ export function createHelpers(ctx: HelperContext): HelperBundle {
 		// Per-file atomicity: validate all edits for a file before writing that file;
 		// files that pass all checks are written immediately, while failing files stay untouched.
 		const writtenSummary: string[] = [];
-		const allFailures: string[] = [...topFailures];
+		const unchangedBlocks: string[] = [];
 
 		for (const [fp, bucket] of byFile.entries()) {
 			let text = await Bun.file(fp).text();
 			let opsCount = 0;
+			const totalOpsInFile = bucket.hashOps.length + bucket.textOps.length;
 
 			if (bucket.hashOps.length > 0) {
 				const { lines, eol, trailingNewline } = splitFileLines(text);
@@ -323,19 +324,42 @@ export function createHelpers(ctx: HelperContext): HelperBundle {
 					return ctxLines.join("\n");
 				};
 
+				const findNearbyHash = (centerLine: number, targetHash: string): string | null => {
+					const matches: string[] = [];
+					for (let d = 1; d <= 15 && matches.length < 2; d++) {
+						for (const ln of [centerLine - d, centerLine + d]) {
+							if (ln < 1 || ln > lines.length) continue;
+							const l = lines[ln - 1]!;
+							if (lineHash(l) === targetHash) {
+								matches.push(`${ln}#${targetHash}| ${l.slice(0, 120)}`);
+								if (matches.length >= 2) break;
+							}
+						}
+					}
+					return matches.length > 0 ? matches.join("\n    ") : null;
+				};
+
 				const verifyLine = (idx: number, lineNo: number, expectedHash: string, role: string): boolean => {
 					if (lineNo < 1 || lineNo > lines.length) {
+						const edgeCenter = lineNo > lines.length ? lines.length : 1;
+						const edgeCtx = lines.length > 0 ? `\n    nearest file lines:\n${formatContext(edgeCenter)}` : "";
 						bucket.fileFailures.push(
-							`  [#${idx}] ${bucket.label}:${lineNo} — ${role} line out of range (1..${lines.length})`,
+							`  edit #${idx} ${role}: line ${lineNo} out of range (file has ${lines.length} lines)${edgeCtx}`,
 						);
 						return false;
 					}
 					const actualLine = lines[lineNo - 1]!;
 					const actualHash = lineHash(actualLine);
 					if (actualHash !== expectedHash) {
-						bucket.fileFailures.push(
-							`  [#${idx}] ${bucket.label}:${lineNo} — hash mismatch (expected #${expectedHash}, got #${actualHash})\n${formatContext(lineNo)}`,
-						);
+						const nearby = findNearbyHash(lineNo, expectedHash);
+						const parts = [
+							`  edit #${idx} ${role}: you passed ${lineNo}#${expectedHash}, file currently has ${lineNo}#${actualHash}`,
+						];
+						if (nearby) {
+							parts.push(`    nearby match for #${expectedHash}: ${nearby}`);
+						}
+						parts.push(`    current file lines:\n${formatContext(lineNo)}`);
+						bucket.fileFailures.push(parts.join("\n"));
 						return false;
 					}
 					return true;
@@ -358,7 +382,7 @@ export function createHelpers(ctx: HelperContext): HelperBundle {
 				for (let i = 1; i < replaceRanges.length; i++) {
 					if (replaceRanges[i]!.start <= replaceRanges[i - 1]!.end) {
 						bucket.fileFailures.push(
-							`  [#${replaceRanges[i]!.idx}] ${bucket.label} — overlapping hashline ranges L${replaceRanges[i - 1]!.start}-${replaceRanges[i - 1]!.end} and L${replaceRanges[i]!.start}-${replaceRanges[i]!.end}`,
+							`  edit #${replaceRanges[i]!.idx}: overlapping ranges L${replaceRanges[i - 1]!.start}-${replaceRanges[i - 1]!.end} and L${replaceRanges[i]!.start}-${replaceRanges[i]!.end}`,
 						);
 					}
 				}
@@ -388,12 +412,28 @@ export function createHelpers(ctx: HelperContext): HelperBundle {
 				const count = parts.length - 1;
 				if (count === 0) {
 					const preview = op.target.split(/\r?\n/)[0]?.trim().slice(0, 80) ?? "";
-					bucket.fileFailures.push(`  [#${op.idx}] ${bucket.label} — target not found ("${preview}")`);
+					bucket.fileFailures.push(`  edit #${op.idx} target: not found ("${preview}")`);
 					continue;
 				}
 				if (count > 1 && !op.all) {
+					const matchLines: number[] = [];
+					let pos = 0;
+					let curLine = 1;
+					for (let m = 0; m < count && matchLines.length < 8; m++) {
+						const idxFound = text.indexOf(op.target, pos);
+						if (idxFound === -1) break;
+						for (let k = pos; k < idxFound; k++) {
+							if (text.charCodeAt(k) === 10) curLine++;
+						}
+						matchLines.push(curLine);
+						pos = idxFound + op.target.length;
+					}
+					const lineHint =
+						matchLines.length > 0
+							? ` (lines ${matchLines.join(", ")}${count > matchLines.length ? ", ..." : ""})`
+							: "";
 					bucket.fileFailures.push(
-						`  [#${op.idx}] ${bucket.label} — target matched ${count} times; add context or pass { all: true }`,
+						`  edit #${op.idx} target: matched ${count} times${lineHint}; add context or pass { all: true }`,
 					);
 					continue;
 				}
@@ -402,7 +442,9 @@ export function createHelpers(ctx: HelperContext): HelperBundle {
 			}
 
 			if (bucket.fileFailures.length > 0) {
-				allFailures.push(...bucket.fileFailures);
+				unchangedBlocks.push(
+					`- ${bucket.label} (0/${totalOpsInFile} edit${totalOpsInFile === 1 ? "" : "s"} applied — file untouched):\n${bucket.fileFailures.join("\n")}`,
+				);
 				continue;
 			}
 
@@ -411,15 +453,21 @@ export function createHelpers(ctx: HelperContext): HelperBundle {
 			writtenSummary.push(`${rel} (${opsCount} edit${opsCount === 1 ? "" : "s"})`);
 		}
 
-		if (allFailures.length > 0) {
+		if (topFailures.length > 0 || unchangedBlocks.length > 0) {
 			const lines: string[] = [];
 			if (writtenSummary.length > 0) {
-				lines.push(`Applied ${writtenSummary.length} file(s): ${writtenSummary.join(", ")}`);
+				lines.push(`Applied (${writtenSummary.length} file${writtenSummary.length === 1 ? "" : "s"}): ${writtenSummary.join(", ")}`);
 			} else {
-				lines.push("Applied 0 file(s).");
+				lines.push("Applied: none");
 			}
-			lines.push(`Failed (${allFailures.length}):`);
-			lines.push(...allFailures);
+			if (topFailures.length > 0) {
+				lines.push(`Invalid specs (${topFailures.length}):`);
+				lines.push(...topFailures);
+			}
+			if (unchangedBlocks.length > 0) {
+				lines.push(`Unchanged (${unchangedBlocks.length} file${unchangedBlocks.length === 1 ? "" : "s"}):`);
+				lines.push(...unchangedBlocks);
+			}
 			throw new ToolError(lines.join("\n"));
 		}
 

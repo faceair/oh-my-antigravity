@@ -102,7 +102,7 @@ Stop watching a single agent edit files one by one—or trusting a model to grad
 | Dimension | Antigravity `/swarm` | Default Orchestrator / `run_workflow` | `oh-my-antigravity` (`workflow`) |
 | :--- | :--- | :--- | :--- |
 | **Coordination Overhead** | Heavy **shared message board**: requires starting `/swarm`, spawning a monitor, and agents chatting on a public board—great for open-ended brainstorming, slow for daily coding. | Ad-hoc `self` subagents (inheriting bloated main prompts, poor cache hits) or writing custom Python orchestration scripts per task. | **Zero-ceremony daily driver**: works in any normal chat. Lean `flash` workers keep a tiny, cache-friendly prompt and still get full `agy-eval` + `lsp` power. |
-| **Quality Control** | Peer agents debating from the **same model pool**. | Single-pass execution; same model reviews itself (shared blind spots & rubber-stamping). | **Two-stage gate**: forced post-impl **subtraction self-review** + **cross-model Codex verification** (`agy-reviewer`) with anti-over-defense triage. |
+| **Quality Control** | Peer agents debating from the **same model pool**. | Single-pass execution; same model reviews itself (shared blind spots & rubber-stamping). | **Two-stage gate**: forced **subtraction self-review** + **cross-model Codex verification** (`agy-reviewer`) with anti-over-defense triage. |
 | **Execution Pacing** | Conversational board turns. | Often serialized into rigid batches/waves. | **DAG max-parallelism**: unblocked slices dispatch immediately; background reviews wake Main reactively with zero polling. |
 
 ---

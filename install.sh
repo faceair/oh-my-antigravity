@@ -141,6 +141,10 @@ else
     cd "$PLUGINS_DIR/runtime"
     "$BUN_BIN" install --offline --production >/dev/null 2>&1 || "$BUN_BIN" install --production
   )
+  # Stop any running runtime daemon so the next agy-eval call starts on the newly installed code.
+  pkill -f "$PLUGINS_DIR/runtime/src/daemon.ts" >/dev/null 2>&1 || true
+  rm -f "${OMP_RUNTIME_STATE_DIR:-$HOME/.gemini/omp-runtime}/runtime.sock" \
+        "${OMP_RUNTIME_STATE_DIR:-$HOME/.gemini/omp-runtime}/runtime.endpoint.json"
   RUNTIME_INSTALLED=1
 
   if [[ "$WITH_BROWSER_RELAY" -eq 1 ]]; then

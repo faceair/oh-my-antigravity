@@ -66,7 +66,11 @@ describe("RuntimeDaemon + agy-eval CLI (unified Bun JS runtime)", () => {
 					]);
 				} catch (e) {
 					const msg = String(e);
-					hashRejected = msg.includes("Applied 1 file(s): a.txt") && msg.includes("Failed (1):") && !msg.includes("worker-protocol.ts");
+					hashRejected =
+						msg.includes("Applied (1 file): a.txt") &&
+						msg.includes("Unchanged (1 file):") &&
+						msg.includes("file untouched") &&
+						!msg.includes("worker-protocol.ts");
 				}
 				const untouched = (await read("b.txt")).includes("hello world");
 

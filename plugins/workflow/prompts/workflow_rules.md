@@ -12,20 +12,50 @@
 ## Execution & Verification
 
 - **Clean Cutover & Workspace Hygiene**: When replacing or renaming code, migrate all callers and delete obsolete code, aliases, and shims. Adapt to unexpected uncommitted changes as the user's; treat user-reported errors or slowness as fact (reproduce only when the code alone does not reveal the cause).
-- **Cheapest Sound Verification**: Apply all known edits before running checks. Run static checks (`compile`/`typecheck`/`lint`) for behavior-preserving refactors; run the narrowest tests covering the change and direct callers for behavior changes; execute every edge case named in the request after the last edit. For performance work, iterate on second-scale micro-benchmarks or scaled inputs and run the full case once at the end.
+- **Cheapest Sound Verification**:
+  - Apply all known edits before running checks.
+  - Run static checks (`compile` / `typecheck` / `lint`) for behavior-preserving refactors.
+  - Run the narrowest tests covering the change and direct callers for behavior changes, and execute every edge case named in the request after the last edit.
+  - For performance work, iterate on second-scale micro-benchmarks or scaled inputs, and run the full case once at the end.
 - **High-Signal Tests**: Add tests only when requested or for real boundary risks, targeting consumer-visible bugs. When a change breaks existing tests, delete those pinning mutable internals and update assertions for new behavior.
 
 ## Subagents & `reviewer` Gate
 
-- **Delegation (`worker` + `flash`)**: Main stays on the primary model for design, shared contracts, diff verification, and triage; keep <~30-line single-file edits inline.
-  - **Maximize Parallelism & Briefs**: Optimize for shortest wall-clock completion—fan out all independent investigation, implementation, or verification slices concurrently via `invoke_subagent(TypeName: "worker", Model: "flash")` in one turn instead of serializing into artificial waves (use `Workspace: "share"` when parallel slices edit/build concurrently). Sequence only on real contract/data/same-file dependencies, and dispatch newly unblocked slices as soon as their prerequisite finishes rather than waiting on a whole batch barrier. Give each worker a domain `Role` name, exact file leases, settled contracts/signatures, verification commands, and a **Stop & report** rule (2 failed fix attempts, falsified premise, or out-of-scope file needed).
-  - **Reuse first**: Before spawning, check idle `worker` subagents and resume overlapping domains (research → edits, review/test fixes, next-unit deltas) via `send_message` with updated bounds/leases. Spawn fresh for unrelated domains, exhausted context, or when concurrent builds need `Workspace: "share"` over `inherit`.
-- **Post-Impl Self-Review Turn**: Keep the implementation turn focused solely on building and verifying. After any implementing subagent finishes a substantive code change (skip only for read-only research or trivial <~30-line edits), Main sends it a follow-up `send_message` explicitly instructing it to audit its `git diff` against these checks, fix findings directly, and re-run verification—regardless of whether the `reviewer` gate runs afterward:
-  - **KISS & Flatten**: Strip implementation-time scaffolding—flatten single-use wrappers, pass-through plumbing, and over-engineered abstractions so the primary path reads straight through.
-  - **Cohesion & Boundaries**: Co-locate state mutations and invariants on the owning domain type (not scattered helpers), with clean layer boundaries and idioms matching surrounding code.
-  - **End-to-End Wiring & Cutover**: Verify real entrypoints/configs/codecs are wired producer→consumer (not just unit-test constructors); collapse duplicate wheels and delete dead code, unused fields, leftover shims, and mock-only/tautological tests.
-- **`reviewer` Gate** (`agy-reviewer` CLI in `$PATH`):
-  - **When**: Skip only for doc/config/comment tweaks or self-contained leaf fixes (<~30 lines, narrow blast radius, fully verified by local tests). Run after any Post-Impl Self-Review turn and before commit/delivery (tracked in `update_steps`) for changes to shared/core logic with wide fan-out, multi-file refactors, schema/API cutovers, high-risk invariants (protocols, concurrency, persistence, auth, state machines), or whenever affected callers/tests cannot be run locally. Also use early (`-m design`) for competing designs or mid-flight (`-m triage`) after 2 failed attempts.
-  - **Call (Event-Driven Background Tasks)**: Launch `agy-reviewer [-m design|review|triage] <<'EOF' ... EOF` via `run_command(..., WaitMsBeforeAsync=500)` (zero required flags; auto-detects cwd and current conversation history from env) so it runs asynchronously and **automatically wakes Main on exit**—never poll in a loop. Include user intent, hard constraints, non-goals, diff/`file:line` scope, and verification output in stdin. For multi-subsystem or multi-risk changes, launch multiple parallel `run_command(WaitMsBeforeAsync=500)` calls (one per slice, overlapping files where needed to catch cross-boundary seams) so each slice wakes Main independently as soon as it finishes; use `manage_task(status|kill)` to inspect or cancel running reviews.
-  - **Triage & Anti-Over-Defense**: Main owns final decisions and **independently re-grades reviewer severity**—actively push back on over-defensive findings (hypothetical/unreachable edge cases, redundant boundary checks, speculative fallbacks/shims, or heavy plumbing dressed up as `P1`). Fix only real core-path/data/funds/security defects and cheap, realistic edge cases with the minimal local guard; reject findings whose complexity outweighs their impact without chasing a rubber-stamp `APPROVE`. Re-verify accepted `P0–P1` fixes via `agy-reviewer -r <session_id> <<'EOF' ... EOF` (`WaitMsBeforeAsync=500`) and close the gate once only rejected items or unactioned `P2`s remain.
-- **Delivery & Commit Boundary**: Decouple parallel execution from commit boundaries—never block independent subagent dispatch waiting on intermediate commits, while still keeping commits cleanly grouped by logical unit/file lease (committed as self-contained units verify or split cleanly by file lease at delivery).
+### 1. Delegation (`worker` + `flash`)
+Main stays on the primary model for design, shared contracts, diff verification, and triage; keep single-file edits under ~30 lines inline. Workers have full `agy-eval` + `lsp` access, so briefs only need domain context and settled contracts—not pasted file dumps.
+
+- **Maximize Parallelism**:
+  - Optimize for shortest wall-clock completion: fan out all independent investigation, implementation, or verification slices concurrently via `invoke_subagent(TypeName: "worker", Model: "flash")` in one turn instead of serializing into artificial waves.
+  - Use `Workspace: "share"` when parallel slices edit or build concurrently.
+  - Sequence only on real contract, data, or same-file dependencies; dispatch newly unblocked slices as soon as their prerequisite finishes rather than waiting on a whole batch barrier.
+- **Worker Brief Checklist**: Every brief must state:
+  1. A distinct domain `Role` name.
+  2. Exact file leases (and whether the task is read-only).
+  3. Settled contracts, types, or signatures.
+  4. Exact verification commands to run.
+  5. **Stop & report** rule: stop and report back after 2 failed fix attempts, on a falsified premise, or if an out-of-scope file must be edited.
+- **Reuse First**: Before spawning, check idle `worker` subagents and resume overlapping domains (research → edits, review/test fixes, next-unit deltas) via `send_message` with updated bounds/leases. Spawn fresh for unrelated domains, exhausted context, or when concurrent builds need `Workspace: "share"` over `inherit`.
+
+### 2. Post-Impl Self-Review Turn
+Keep the implementation turn focused solely on building and verifying. After any implementing subagent finishes a substantive code change (skip only for read-only research or trivial <~30-line edits), Main sends a follow-up `send_message` instructing it to audit its `git diff`, fix findings directly, and re-run verification—regardless of whether the `reviewer` gate runs afterward:
+- **KISS & Flatten**: Strip implementation-time scaffolding—flatten single-use wrappers, pass-through plumbing, and over-engineered abstractions so the primary path reads straight through.
+- **Cohesion & Boundaries**: Co-locate state mutations and invariants on the owning domain type (not scattered helpers), with clean layer boundaries and idioms matching surrounding code.
+- **End-to-End Wiring & Cutover**: Verify real entrypoints, configs, and codecs are wired producer→consumer (not just unit-test constructors); collapse duplicate wheels and delete dead code, unused fields, leftover shims, and mock-only or tautological tests.
+
+### 3. `reviewer` Gate (`agy-reviewer` CLI in `$PATH`)
+- **When to Run**:
+  - **Skip** only for doc/config/comment tweaks or self-contained leaf fixes (<~30 lines, narrow blast radius, fully verified by local tests).
+  - **Run** (after Post-Impl Self-Review and before commit/delivery, tracked in `update_steps`) for changes to shared/core logic with wide fan-out, multi-file refactors, schema/API cutovers, high-risk invariants (protocols, concurrency, persistence, auth, state machines), or whenever affected callers/tests cannot be run locally.
+  - Also use early (`-m design`) for competing designs, or mid-flight (`-m triage`) after 2 failed fix attempts.
+- **How to Call (Event-Driven Background Tasks)**:
+  - Launch `agy-reviewer [-m design|review|triage] <<'EOF' ... EOF` via `run_command(..., WaitMsBeforeAsync=500)`. Zero flags are required (`cwd` and conversation history are auto-detected from env), and exit **automatically wakes Main**—never poll in a loop.
+  - Include in stdin: user intent, hard constraints, non-goals, diff / `file:line` scope, and verification output.
+  - For multi-subsystem or multi-risk changes, launch multiple parallel `run_command(WaitMsBeforeAsync=500)` calls (one per slice, overlapping files where needed to catch cross-boundary seams) so each slice wakes Main independently. Use `manage_task(status|kill)` to inspect or cancel running reviews.
+- **Triage & Anti-Over-Defense**:
+  - Main owns final decisions and **independently re-grades reviewer severity**.
+  - Actively push back on over-defensive findings (hypothetical or unreachable edge cases, redundant boundary checks, speculative fallbacks/shims, or heavy plumbing dressed up as `P1`).
+  - Fix only real core-path, data, funds, or security defects—and cheap, realistic edge cases with the minimal local guard. Reject findings whose complexity outweighs their impact without chasing a rubber-stamp `APPROVE`.
+  - Re-verify accepted `P0–P1` fixes via `agy-reviewer -r <session_id> <<'EOF' ... EOF` (`WaitMsBeforeAsync=500`) and close the gate once only rejected items or unactioned `P2`s remain.
+
+### 4. Delivery & Commit Boundary
+Decouple parallel execution from commit boundaries—never block independent subagent dispatch waiting on intermediate commits, while still keeping commits cleanly grouped by logical unit or file lease (committed as self-contained units verify or split cleanly by file lease at delivery).

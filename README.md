@@ -4,21 +4,21 @@
 
 ### **Make Antigravity Great Again.**
 
-*Give [Antigravity](https://antigravity.google) the superpowers other top coding agents already brag about—and a few they don't have yet.*
+*Give [Antigravity](https://antigravity.google) persistent memory, a unified Bun JS + LSP + Hashline runtime that cuts token burn in half, real logged-in Chrome & background desktop control, and cross-model Codex review—in one install.*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows-38BDF8?style=flat-square)](#quick-start)
-[![Plugins](https://img.shields.io/badge/Suite-Memory%20%C2%B7%20Runtime%20%C2%B7%20Workflow-FACC15?style=flat-square)](#what-you-get)
+[![Suite](https://img.shields.io/badge/Suite-Memory%20%C2%B7%20Runtime%20%C2%B7%20Workflow-FACC15?style=flat-square)](#what-you-get)
 
-**English** · [简体中文](./README.zh-CN.md) · [Features](#what-you-get) · [Why Not MCP / Swarm?](#why-agy-eval-beats-mcp-browser--desktop-tools) · [Quick Start](#quick-start) · [Setup](#optional-setup--automations)
+**English** · [简体中文](./README.zh-CN.md) · [Features](#what-you-get) · [Benchmarks](#real-world-token--quota-savings) · [Comparisons](#why-agy-eval-beats-mcp-browser--desktop-tools) · [Quick Start](#quick-start) · [Setup](#optional-setup--automations)
 
 </div>
 
 <br />
 
-Out of the box, Antigravity forgets everything the moment you open a new chat, runs one throwaway shell command at a time, can only browse in an unauthenticated sandbox, and grades its own homework.
+Out of the box, Antigravity forgets everything the moment you open a new chat, burns dozens of turns reading and rewriting files one by one, can only browse in a logged-out sandbox, and grades its own homework.
 
-**`oh-my-antigravity`** fixes all four in one install.
+**`oh-my-antigravity`** fixes all four in one install—with **zero extra MCP bloat** and **full macOS, Linux, and Windows support**.
 
 ---
 
@@ -26,38 +26,56 @@ Out of the box, Antigravity forgets everything the moment you open a new chat, r
 
 ### 🧠 1. Memory That Actually Evolves (Without Turning Into a Junk Drawer)
 Claude Code and Cursor remember across sessions—now Antigravity does too, completely hands-free:
-- **Instant Project Recall**: Open any repo and Antigravity immediately knows its architecture, past landmines, current git state, and your personal preferences.
-- **Zero-Effort Auto-Learn**: Finish a tricky debugging or deployment session and the agent automatically distills what it learned—no manual note-taking.
+- **Instant Project Recall**: Open any repo and Antigravity immediately knows its architecture, past landmines, current git snapshot, and your personal preferences.
+- **Zero-Effort Auto-Learn**: Finish a tricky debugging or deployment session and the agent automatically distills durable lessons—no manual note-taking.
 - **Sleep-Cycle Consolidation**: Instead of piling up stale notes forever, a nightly background job condenses raw session logs into clean project summaries and prunes deleted repos.
 - **Repo-Scoped Skills**: Solved a gnarly benchmark or ops workflow? It saves right inside `<repo>/.agents/skills/` so it never clutters unrelated projects—with weekly auto-deduplication that never touches your hand-written skills.
 
 ---
 
-### ⚡ 2. `agy-eval`: Live Brain + Your Real Chrome + Background Desktop Control
-Both the main agent and every subagent get a **persistent Python & JS runtime** (`agy-eval`) that stays alive across turns:
-- **Save Tool Calls, Save Tokens & Quota**: Instead of burning 5–10 separate tool-call round-trips (paying to re-process the entire conversation context every single turn), `agy-eval` collapses multi-step searches, checks, SSH ops, and data filtering into **one call**—and auto-folds noisy command output (`≤8 KB`) so logs never blow up your context window.
-- **Keep Gigabytes in RAM**: Load huge logs, JSON/CSV dumps, or SQLite databases into Python once—query and slice across turns without re-reading disk.
-- **Built-in Ops & Code Toolkit**: Parallel code search `rg()`, output-folded `sh()`, `http()`, and **multi-host parallel `ssh(["srv-1", "srv-2"], "...")`** in one line.
-- **Drive Your *Real, Logged-In* Chrome**: Open background tabs directly in your everyday browser—keep all your SSO sessions, cookies, and 2FA without restarting Chrome.
-- **Control Desktop Apps *in the Background* (macOS, Linux & Windows)**: Drive iOS Simulator, Flutter/Electron apps, or native desktop UI via OS Accessibility (`AX` on macOS, `AT-SPI` on Linux X11/Wayland, `UI Automation` on Windows), native menu bars, and screenshots—**without stealing your mouse cursor or window focus**.
+### ⚡ 2. `agy-eval`: Unified Bun JS Runtime + Hashline Edits + Pooled LSP + Real Chrome + Desktop Control
+Both the main agent and every subagent share one **persistent Bun JS runtime** (`agy-eval`, isolated per conversation in its own workspace subprocess where `process.cwd()` matches your repo) backed by a single on-demand local daemon:
 
-```python
-# agy-eval py — keep data in RAM, run parallel SSH & searches in 1 tool call
-logs = [json.loads(line) for line in open("prod.jsonl")]     # loaded once, queried across turns
-print(ssh(["web-1", "web-2"], "uptime && df -h /"))          # parallel multi-host SSH
-print(sh("go vet ./... && go test ./internal/..."))          # folded output, clean timeout/env/stdin
+- **Compiler-Exact LSP Navigation with Direct Edit Anchors (`lsp`)**: Pooled, auto-discovered language servers (`gopls`, `rust-analyzer`, `typescript-language-server`, `basedpyright`/`pyright`, `clangd`, `sourcekit-lsp`, and 15+ more) with `lsp.symbols` (full symbol outlines), `lsp.refs`, `lsp.calls` (call hierarchy tree), `lsp.def`, `lsp.hover`, `lsp.diag`, `lsp.actions`, and safe cross-file `lsp.rename(..., { apply: true })`. Every symbol span and location includes **`line#hh` hashline anchors** that plug straight into `editMany`—enabling zero-read symbol deletions and call-site updates.
+- **Hashline Batch Reading & Editing (`readMany` / `editMany`)**: Slice multiple files in one call (`readMany(["a.go:45-76", "b.go:1-60"])`) with `45#a3|` content-hash anchors, then batch multi-file edits with `editMany` (`start`/`end`/`after`, `""` to delete)—**never repeating old code in model output**, with per-file atomicity and instant `[LSP errors]` feedback whenever a language server is warm.
+- **Built-in Dev & Ops Toolkit**: Parallel multi-directory `rg()`, `glob()`, `sh()`, **multi-host parallel `ssh(["srv-1", "srv-2"], "...")`**, and **`fetchPage(url)`** (extracts clean Markdown from pages in your real logged-in Chrome tab and auto-closes it, falling back to `fetch()`).
+- **Keep Data in RAM Across Turns**: Load large logs, JSON/CSV dumps, or SQLite (`bun:sqlite`) databases once—filter and aggregate in JS memory before returning concise output.
+- **Drive Your *Real, Logged-In* Chrome (`browser`)**: Open background tabs directly in your everyday browser—keep all your SSO sessions, cookies, and 2FA without restarting Chrome.
+- **Control Desktop Apps *in the Background* (`computer` — macOS, Linux & Windows)**: Drive iOS Simulator, Flutter/Electron apps, or native desktop UI via OS Accessibility (`AXUIElement` on macOS, `AT-SPI` on Linux X11/Wayland, `UI Automation` on Windows), native menu bars, and screenshots—**without stealing your mouse cursor or window focus**.
+
+```javascript
+// agy-eval — LSP outline + call hierarchy + hashline editMany + test in 1 tool call
+const syms = await lsp.symbols(["src/daemon.ts", "src/lsp/manager.ts"]);
+const calls = await lsp.calls("src/daemon.ts", "RuntimeDaemon", { direction: "in", depth: 2 });
+await editMany([
+  { path: "src/daemon.ts", start: "112#a3", end: "118#f1", replacement: "return this.reapIdle();" },
+  { path: "src/lsp/manager.ts", after: "450#9c", replacement: "// warm check complete" },
+]);
+const testOut = await sh("bun test");
+return { syms, calls, testOut };
 ```
 
 ```javascript
-// agy-eval js — drive your real SSO Chrome + background desktop apps in 1 tool call
-const tab = await browser.open({ name: "ops", url: "https://dash.internal/deploys" });
-const status = await tab.evaluate(() => document.querySelector(".build-badge")?.textContent);
+// agy-eval — real SSO Chrome + clean page Markdown + parallel SSH + background desktop apps
+const doc = await fetchPage("https://wiki.internal/runbook/deploy");
+const hosts = await ssh(["web-1", "web-2"], "uptime && df -h /");
 
 const { window: sim } = await computer.apps.open("Simulator"); // stays in background, cursor untouched
 await sim.menu.select(["Device", "Shake"]);                    // native menu bar, zero pixel guessing
 const axTree = await sim.ax({ maxDepth: 4 });                  // semantic [ref=eN] accessibility tree
-return { status, axTree };
+return { doc, hosts, axTree };
 ```
+
+#### Real-World Token & Quota Savings
+Measured directly on real multi-file Go/TypeScript refactoring sessions in Antigravity (unified `agy-eval` + hashline `editMany` + `lsp` vs. standard `read_file`/`edit_file` sessions, normalized per logical file/search/edit operation):
+
+| Metric (per logical op) | Standard File Tools | Unified `agy-eval` | Impact |
+| :--- | :---: | :---: | :---: |
+| **Throughput (`ops / turn`)** | `1.73` | **`2.37`** | **+37%** (~27% fewer LLM turns) |
+| **Uncached Input Tokens** | `3,801` | **`1,965`** | **-48.3%** |
+| **Cache Read Tokens** | `130,470` | **`83,025`** | **-36.4%** |
+| **Output Tokens *(most expensive)*** | `782` | **`346`** | **-55.8%** (zero old-code repetition) |
+| **Overall Unit Cost / Quota** | baseline | **~0.50–0.55×** | **~45%–50% savings** *(before `flash` worker savings)* |
 
 #### Why `agy-eval` Beats MCP Browser & Desktop Tools
 
@@ -65,16 +83,16 @@ return { status, axTree };
 | :--- | :--- | :--- |
 | **Playwright MCP / Chrome DevTools MCP / Built-in `browser`** | Either launches a **logged-out sandbox browser** (blocked by SSO/2FA) or exposes 15+ discrete MCP tools (`click`, `fill`, `snapshot`)—**burning one 6–8s LLM turn per click** and bloating every prompt with tool schemas. | Connects to your **real logged-in Chrome**, and scripts the *entire* multi-step UI flow + assertions inside **one JS block** (`tab.run()`) in seconds, with zero MCP schema overhead. |
 | **Cua Driver (`cua-driver` MCP) / Anthropic Computer Use** | Step-by-step ping-pong over MCP (`get_window_state` → LLM turn → `click` → LLM turn), requires installing a separate `CuaDriver.app` daemon, and struggles on custom-drawn Electron/Qt controls. | **Code-batched desktop flows** in one cell, **native menu bar control (`win.menu.select()`)** that bypasses broken custom UI trees, direct chaining with local files/SQLite/Chrome, and zero standalone `.app` daemon. |
-| **Static Batching MCPs (`agy-fast`)** | Hardcodes 5 fixed JSON tools (+3K permanent schema tokens/session) and still can't hold data in memory across turns. | Full Python/JS REPL with `rg()`, `sh()`, `ssh()`, `http()`, and persistent in-memory variables—**1 call replaces 5–10 tool calls, saving massive round-trip tokens with zero MCP schema overhead**. |
+| **Static Batching MCPs (`agy-fast`)** | Hardcodes 5 fixed JSON tools (+3K permanent schema tokens/session), relies on heuristic text outlining, and can't hold data in memory across turns. | Unified Bun JS subprocess with hashline `readMany`/`editMany`, `rg`/`glob`/`sh`/`ssh`/`fetchPage`, and compiler-exact `lsp` with `#hh` anchors—**zero MCP schema overhead and ~45%–50% lower token cost**. |
 
 ---
 
-### 🛡️ 3. Fast Parallel Workers + Self-Review + Cross-Model Codex Gate
+### 🛡️ 3. Fast Parallel `flash` Workers + Subtraction Self-Review + Cross-Model Codex Gate
 Stop watching a single agent edit files one by one—or trusting a model to grade its own blind spots.
 
 #### How Our Subagent & Review Pipeline Works
 1. **Disjoint-File Parallel Dispatch (`flash` by Default — Faster & Way Cheaper)**: Main focuses purely on architecture and contracts, offloading heavy codebase reads, multi-file edits, and test loops to concurrent **`flash`-tier `worker` subagents**—landing code **2–3× faster** while saving your flagship model quota (decoupling parallel execution from clean per-unit git commits).
-2. **Main-Driven Self-Review**: Each worker focuses purely on building and testing first. Once done, Main sends a dedicated follow-up message forcing the worker to audit its own `git diff`—flattening single-use wrappers, co-locating state, and deleting dead code/shims before reporting back.
+2. **Main-Driven Subtraction Self-Review**: Each worker focuses purely on building and testing first. Once done, Main sends a dedicated follow-up message forcing the worker to audit its own `git diff`—flattening single-use wrappers, co-locating state, and deleting dead code/shims before reporting back.
 3. **Async Cross-Model Reviewer (`agy-reviewer`)**: Before shipping non-trivial changes, Main fires `agy-reviewer` as native background tasks—waking Main automatically on completion:
    - Runs an isolated, read-only **OpenAI Codex** session (**requires your own `codex` CLI installed & logged in**) so a *different model family* challenges Gemini/Claude's assumptions.
    - Automatically distills your raw conversation history so requirements lost in Main's summary get caught—while Main actively pushes back on nitpicky, over-defensive `P1` suggestions.
@@ -83,14 +101,16 @@ Stop watching a single agent edit files one by one—or trusting a model to grad
 
 | Dimension | Antigravity `/swarm` | Default Orchestrator / `run_workflow` | `oh-my-antigravity` (`workflow`) |
 | :--- | :--- | :--- | :--- |
-| **Coordination Overhead** | Heavy **shared message board**: requires starting `/swarm`, spawning a monitor, and agents chatting on a public board—great for open-ended brainstorming, slow for daily coding. | Ad-hoc `self` subagents (inheriting bloated main prompts, poor cache hits) or writing custom Python orchestration scripts per task. | **Zero-ceremony daily driver**: works in any normal chat. Lean `flash` workers keep a tiny, cache-friendly prompt and still get full `agy-eval` power. |
+| **Coordination Overhead** | Heavy **shared message board**: requires starting `/swarm`, spawning a monitor, and agents chatting on a public board—great for open-ended brainstorming, slow for daily coding. | Ad-hoc `self` subagents (inheriting bloated main prompts, poor cache hits) or writing custom Python orchestration scripts per task. | **Zero-ceremony daily driver**: works in any normal chat. Lean `flash` workers keep a tiny, cache-friendly prompt and still get full `agy-eval` + `lsp` power. |
 | **Quality Control** | Peer agents debating from the **same model pool**. | Single-pass execution; same model reviews itself (shared blind spots & rubber-stamping). | **Two-stage gate**: forced post-impl **subtraction self-review** + **cross-model Codex verification** (`agy-reviewer`) with anti-over-defense triage. |
 | **Execution Pacing** | Conversational board turns. | Often serialized into rigid batches/waves. | **DAG max-parallelism**: unblocked slices dispatch immediately; background reviews wake Main reactively with zero polling. |
 
 ---
 
-### 🪶 4. Zero Idle Footprint
-Everything runs locally (`memory_store` is the **only** MCP server in the entire suite). The `agy-eval` daemon starts on demand in milliseconds, isolates every chat and subagent, and **shuts itself down after 30 minutes of inactivity**.
+### 🪶 4. Zero Idle Footprint & Compaction-Resilient
+- **Minimal Surface Area**: `memory_store` is the **only** MCP server in the entire suite. Everything else runs through lightweight local CLIs (`agy-eval`, `agy-reviewer`) so tool schemas never bloat your context window.
+- **Zero Idle Residue**: The `agy-eval` daemon starts on demand in milliseconds, isolates every chat and subagent, pools warm LSP servers, and **shuts itself down after 30 minutes of inactivity**.
+- **Survives Long Sessions (`/compact`)**: Automatically detects Antigravity compaction checkpoints and seamlessly re-injects memory, workflow, and runtime guidance—so long sessions never lose their rules mid-flight.
 
 ---
 
@@ -143,7 +163,7 @@ agy-eval status
 ```mermaid
 flowchart LR
     A["Open Any Project<br/>Auto-Recall Memory & Repo State"] --> B["Main Agent"]
-    B -->|1. Parallel File Leases| W["Lean Flash Workers + agy-eval"]
+    B -->|1. Parallel File Leases| W["Lean Flash Workers + agy-eval (LSP & Hashline)"]
     W -->|2. Forced Subtraction Self-Review| B
     B -->|3. Async Cross-Model Gate| C["agy-reviewer (Codex CLI)"]
     B -->|Real Chrome & Desktop Apps| R["agy-eval Runtime"]
@@ -156,7 +176,7 @@ flowchart LR
 ## Optional Setup & Automations
 
 <details>
-<summary><b>1. Connect Your Real Chrome (for <code>browser</code> automation)</b></summary>
+<summary><b>1. Connect Your Real Chrome (for <code>browser</code> &amp; <code>fetchPage</code>)</b></summary>
 
 1. Run `./install.sh --with-browser-relay` (macOS/Linux) or `.\install.ps1 -WithBrowserRelay` (Windows).
 2. Open `chrome://extensions` in Chrome and enable **Developer mode**.

@@ -25,7 +25,7 @@ Two-phase offline memory consolidation over `~/.gemini/memory/` so even fast-clo
 3. **Phase 2 — Cross-session consolidation (per project `name`)**:
    Read existing `~/.gemini/memory/projects/<name>/MEMORY.md` (if any) and merge with new Phase 1 outputs:
    - Update `~/.gemini/memory/projects/<name>/MEMORY.md` (preserve valid prior themes, remove stale guidance, keep under ~8 KB, redact secrets).
-   - Update `~/.gemini/memory/projects/<name>/memory_summary.md` (compact 1–2 paragraph guidance for `SessionStart` injection).
+   - Update `~/.gemini/memory/projects/<name>/memory_summary.md` (compact 1–2 paragraph guidance for session startup & post-compaction injection).
    - Append Phase 1 `raw_memory` blocks to `~/.gemini/memory/projects/<name>/raw_memories.md`.
    - **NEVER overwrite `learned.md`**.
 

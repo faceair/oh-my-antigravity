@@ -21,6 +21,8 @@ SESSIONS_PATH = STATE_DIR / "sessions.jsonl"
 WATERMARK_PATH = STATE_DIR / "watermark.json"
 
 MAX_SESSION_CHARS = 16000
+HEAD_SESSION_CHARS = 4000
+TAIL_SESSION_CHARS = 12000
 
 
 def load_watermark() -> float:
@@ -89,7 +91,9 @@ def compact_transcript(transcript_path: Path) -> str:
 
     joined = "\n".join(chunks)
     if len(joined) > MAX_SESSION_CHARS:
-        joined = joined[-MAX_SESSION_CHARS:]
+        head = joined[:HEAD_SESSION_CHARS].rstrip()
+        tail = joined[-TAIL_SESSION_CHARS:].lstrip()
+        joined = f"{head}\n\n... [middle truncated] ...\n\n{tail}"
     return joined
 
 

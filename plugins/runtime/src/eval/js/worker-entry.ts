@@ -1,37 +1,35 @@
-import { MessagePort, parentPort } from "node:worker_threads";
 import { WorkerCore } from "./worker-core";
-import type { Transport, WorkerInbound, WorkerOutbound, WorkerOutboxMessage } from "./worker-protocol";
+import type { Transport, WorkerInbound, WorkerOutbound } from "./worker-protocol";
 
-if (!parentPort) throw new Error("js worker-entry: missing parentPort");
-
-const port = parentPort;
-let outbox: MessagePort | undefined;
-
-function isOutbox(data: unknown): data is WorkerOutboxMessage {
-	return (
-		typeof data === "object" &&
-		data !== null &&
-		Reflect.get(data, "type") === "outbox" &&
-		Reflect.get(data, "port") instanceof MessagePort
-	);
+if (typeof process.send !== "function") {
+	throw new Error("js worker-entry: missing Bun IPC channel (process.send)");
 }
 
+const sendIpc = process.send.bind(process);
+
 const transport: Transport = {
-	send: (msg: WorkerOutbound) => (outbox ?? port).postMessage(msg),
+	send: (msg: WorkerOutbound) => {
+		try {
+			sendIpc(msg);
+		} catch {}
+	},
 	onMessage: handler => {
 		const receive = (data: unknown): void => {
-			if (isOutbox(data)) outbox = data.port;
-			else handler(data as WorkerInbound);
+			const msg = data as WorkerInbound;
+			// Safe here because worker-entry.ts ALWAYS runs in its own per-session Bun subprocess.
+			if ((msg.type === "init" || msg.type === "run") && msg.snapshot?.cwd) {
+				try {
+					process.chdir(msg.snapshot.cwd);
+				} catch {}
+			}
+			handler(msg);
 		};
-		port.on("message", receive);
-		return () => port.off("message", receive);
+		process.on("message", receive);
+		return () => {
+			process.off("message", receive);
+		};
 	},
 	close: () => {
-		try {
-			port.close();
-		} catch {
-			// Already closed.
-		}
 		setTimeout(() => process.exit(0), 0);
 	},
 };

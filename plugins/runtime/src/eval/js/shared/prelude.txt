@@ -40,10 +40,154 @@ if (!globalThis.__omp_js_prelude_loaded__) {
 
 	const cwd = () => callHelper("cwd");
 	const read = async (path, opts, ...rest) => {
-		const options = optionsArg("read", opts, rest, ["offset", "limit"], "{ offset, limit }");
+		const options = optionsArg("read", opts, rest, ["start", "end"], "{ start, end, lineNumbers }");
 		return await callHelper("read", path, options);
 	};
-	const write = async (path, data) => callHelper("writeFile", path, data);
+	const readMany = async (specs, opts) => callHelper("readMany", specs, opts);
+	const warmLspDiag = async files => {
+		if (!globalThis.lsp || !Array.isArray(files) || files.length === 0) return "";
+		try {
+			const res = await globalThis.__omp_prelude__("lsp", { action: "diag_warm", files });
+			const text = typeof res === "string" ? res : res && typeof res.text === "string" ? res.text : "";
+			return text.trim();
+		} catch {
+			return "";
+		}
+	};
+	const write = async (path, data) => {
+		const out = await callHelper("writeFile", path, data);
+		const errs = await warmLspDiag([path]);
+		return errs ? `${out}\n\n[LSP errors]\n${errs}` : out;
+	};
+	const edit = async (path, target, replacement, opts) => {
+		const out = await callHelper("edit", path, target, replacement, opts);
+		const errs = await warmLspDiag([path]);
+		return errs ? `${out}\n\n[LSP errors]\n${errs}` : out;
+	};
+	const editMany = async edits => {
+		const out = await callHelper("editMany", edits);
+		const files = Array.isArray(edits)
+			? Array.from(new Set(edits.map(e => (e && typeof e.path === "string" ? e.path : "")).filter(Boolean)))
+			: [];
+		const errs = await warmLspDiag(files);
+		return errs ? `${out}\n\n[LSP errors]\n${errs}` : out;
+	};
+	const glob = async (pattern, opts) => callHelper("glob", pattern, opts);
+	const rg = async (queries, opts) => callHelper("rg", queries, opts);
+	const sh = async (cmd, opts) => callHelper("sh", cmd, opts);
+	const ssh = async (host, cmd, opts) => callHelper("ssh", host, cmd, opts);
+	const fetchPage = async (url, opts = {}) => {
+		const options = opts && typeof opts === "object" ? opts : {};
+		const selector = typeof options.selector === "string" ? options.selector : "";
+		const isRawUrl = /\.(json|txt|md|yaml|yml|xml|csv)(\?.*)?$/i.test(String(url));
+		const tryBrowser =
+			options.browser === true || (options.browser !== false && !isRawUrl && Boolean(globalThis.browser));
+		if (tryBrowser && globalThis.browser) {
+			const tabName = `__fetch_${Math.random().toString(36).slice(2, 8)}`;
+			let tab = null;
+			try {
+				tab = await globalThis.browser.open({ name: tabName, url: String(url) });
+				// Adaptive SPA settle: skip waiting if page already has >=150 chars of text
+				const deadline = Date.now() + 1500;
+				let prevLen = -1;
+				while (Date.now() < deadline) {
+					const curLen = await tab.evaluate(() => (document.body?.innerText || "").trim().length);
+					if (curLen >= 150 && (prevLen === -1 || curLen === prevLen)) break;
+					prevLen = curLen;
+					await sleep(250);
+				}
+				const extracted = await tab.evaluate(sel => {
+					const NOISE = "script,style,noscript,svg,canvas,iframe,nav,footer,header,aside,[aria-hidden='true'],.sidebar,.toc,.breadcrumb";
+					const pickRoot = () => {
+						if (sel) {
+							const exact = document.querySelector(sel);
+							if (exact) return exact;
+						}
+						for (const q of ["article", "main", "[role='main']", ".markdown-body", ".prose", ".post-content", ".doc-content"]) {
+							const el = document.querySelector(q);
+							if (el && (el.innerText || "").trim().length >= 120) return el;
+						}
+						// Readability-lite: pick highest text-density block (textLen * (1 - linkRatio))
+						let best = document.body;
+						let bestScore = 0;
+						for (const el of document.querySelectorAll("section,div")) {
+							const txt = (el.innerText || "").trim();
+							if (txt.length < 200 || txt.length > 200000) continue;
+							let linkLen = 0;
+							for (const a of el.querySelectorAll("a")) linkLen += (a.innerText || "").length;
+							const score = txt.length * Math.max(0.1, 1 - linkLen / Math.max(1, txt.length));
+							if (score > bestScore) {
+								bestScore = score;
+								best = el;
+							}
+						}
+						return best || document.body;
+					};
+					const root = pickRoot();
+					if (!root) return { title: document.title || "", url: location.href, text: "" };
+					const clone = root.cloneNode(true);
+					for (const n of clone.querySelectorAll(NOISE)) n.remove();
+					const toMd = node => {
+						if (node.nodeType === 3) return node.nodeValue || "";
+						if (node.nodeType !== 1) return "";
+						const tag = node.tagName.toLowerCase();
+						if (tag === "br") return "\n";
+						if (tag === "pre") {
+							const code = (node.innerText || node.textContent || "").trimEnd();
+							return `\n\`\`\`\n${code}\n\`\`\`\n\n`;
+						}
+						if (tag === "code") {
+							const t = (node.textContent || "").trim();
+							return t ? `\`${t}\`` : "";
+						}
+						const inner = Array.from(node.childNodes).map(toMd).join("");
+						if (/^h[1-6]$/.test(tag)) {
+							const lvl = Number(tag[1]);
+							const t = inner.replace(/\s+/g, " ").trim();
+							return t ? `\n${"#".repeat(lvl)} ${t}\n\n` : "";
+						}
+						if (tag === "a") {
+							const href = node.getAttribute("href") || "";
+							const t = inner.replace(/\s+/g, " ").trim();
+							if (!t) return "";
+							if (!href || href.startsWith("#") || href.startsWith("javascript:")) return t;
+							try {
+								return `[${t}](${new URL(href, location.href).href})`;
+							} catch {
+								return t;
+							}
+						}
+						if (tag === "li") {
+							const t = inner.replace(/\s+/g, " ").trim();
+							return t ? `- ${t}\n` : "";
+						}
+						if (tag === "tr") {
+							const cells = Array.from(node.children).map(c => (c.innerText || c.textContent || "").replace(/\s+/g, " ").trim());
+							return cells.length ? `| ${cells.join(" | ")} |\n` : "";
+						}
+						if (["p", "div", "section", "blockquote", "ul", "ol", "table"].includes(tag)) {
+							const t = inner.trim();
+							return t ? `\n${t}\n` : "";
+						}
+						return inner;
+					};
+					const md = toMd(clone).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+					return { title: document.title || "", url: location.href, text: md };
+				}, selector);
+				const header = extracted.title ? `# ${extracted.title}\n${extracted.url}\n\n` : `${extracted.url}\n\n`;
+				return header + (extracted.text || "");
+			} catch (err) {
+				if (options.browser === true) throw err;
+			} finally {
+				if (tab) {
+					try {
+						await tab.close();
+					} catch {}
+				}
+			}
+		}
+		return await callHelper("fetchPageFallback", String(url), options);
+	};
 	const env = (key, value) => callHelper("env", key, value);
 	const sleep = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, Number(ms) || 0)));
 	const wait = sleep;
@@ -122,7 +266,15 @@ if (!globalThis.__omp_js_prelude_loaded__) {
 	globalThis.print = consoleBridge.log;
 	globalThis.cwd = cwd;
 	globalThis.read = read;
+	globalThis.readMany = readMany;
 	globalThis.write = write;
+	globalThis.edit = edit;
+	globalThis.editMany = editMany;
+	globalThis.glob = glob;
+	globalThis.rg = rg;
+	globalThis.sh = sh;
+	globalThis.ssh = ssh;
+	globalThis.fetchPage = fetchPage;
 	globalThis.env = env;
 	globalThis.sleep = sleep;
 	globalThis.wait = wait;

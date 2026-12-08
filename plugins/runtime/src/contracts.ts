@@ -58,7 +58,7 @@ export interface EvalPrelude {
 	readonly name: string;
 	readonly exports: readonly string[];
 	readonly javascript: string;
-	readonly python: string;
+	readonly python?: string;
 	invoke(parameters: unknown, context: PreludeInvokeContext): Promise<ToolResult>;
 	describeCall?(parameters: unknown, cellTimeoutMs: number | undefined): PreludeCallInfo;
 	status?(parameters: unknown, result: ToolResult): string | undefined;

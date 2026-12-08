@@ -1,0 +1,160 @@
+{
+  "gopls": {
+    "command": "gopls",
+    "args": ["serve"],
+    "fileTypes": [".go"],
+    "rootMarkers": ["go.work", "go.mod"],
+    "settings": {
+      "gopls": {
+        "analyses": { "unusedparams": true },
+        "staticcheck": true
+      }
+    }
+  },
+  "rust-analyzer": {
+    "command": "rust-analyzer",
+    "args": [],
+    "fileTypes": [".rs"],
+    "rootMarkers": ["Cargo.toml", "rust-analyzer.toml"],
+    "settings": {
+      "rust-analyzer": {
+        "checkOnSave": false
+      }
+    }
+  },
+  "typescript-language-server": {
+    "command": "typescript-language-server",
+    "args": ["--stdio"],
+    "fileTypes": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
+    "rootMarkers": ["tsconfig.json", "jsconfig.json", "package.json"],
+    "initOptions": {
+      "hostInfo": "oh-my-antigravity"
+    }
+  },
+  "basedpyright": {
+    "command": "basedpyright-langserver",
+    "args": ["--stdio"],
+    "fileTypes": [".py", ".pyi"],
+    "rootMarkers": ["pyproject.toml", "pyrightconfig.json", "setup.py", "requirements.txt"],
+    "settings": {
+      "basedpyright": {
+        "analysis": {
+          "autoSearchPaths": true,
+          "diagnosticMode": "openFilesOnly",
+          "useLibraryCodeForTypes": true
+        }
+      }
+    }
+  },
+  "pyright": {
+    "command": "pyright-langserver",
+    "args": ["--stdio"],
+    "fileTypes": [".py", ".pyi"],
+    "rootMarkers": ["pyproject.toml", "pyrightconfig.json", "setup.py", "requirements.txt"],
+    "settings": {
+      "python": {
+        "analysis": {
+          "autoSearchPaths": true,
+          "diagnosticMode": "openFilesOnly",
+          "useLibraryCodeForTypes": true
+        }
+      }
+    }
+  },
+  "ty": {
+    "command": "ty",
+    "args": ["server"],
+    "fileTypes": [".py", ".pyi"],
+    "rootMarkers": ["pyproject.toml", "setup.py", "requirements.txt"]
+  },
+  "pylsp": {
+    "command": "pylsp",
+    "args": [],
+    "fileTypes": [".py"],
+    "rootMarkers": ["pyproject.toml", "setup.py", "requirements.txt"]
+  },
+  "clangd": {
+    "command": "clangd",
+    "args": ["--background-index", "--clang-tidy"],
+    "fileTypes": [".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".hxx", ".m", ".mm"],
+    "rootMarkers": ["compile_commands.json", "CMakeLists.txt", ".clangd", "Makefile"]
+  },
+  "sourcekit-lsp": {
+    "command": "sourcekit-lsp",
+    "args": [],
+    "fileTypes": [".swift"],
+    "rootMarkers": ["Package.swift", "*.xcodeproj", "*.xcworkspace"]
+  },
+  "zls": {
+    "command": "zls",
+    "args": [],
+    "fileTypes": [".zig"],
+    "rootMarkers": ["build.zig", "zls.json"]
+  },
+  "jdtls": {
+    "command": "jdtls",
+    "args": [],
+    "fileTypes": [".java"],
+    "rootMarkers": ["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle"]
+  },
+  "kotlin-lsp": {
+    "command": "kotlin-language-server",
+    "args": [],
+    "fileTypes": [".kt", ".kts"],
+    "rootMarkers": ["build.gradle.kts", "build.gradle", "settings.gradle.kts", "pom.xml"]
+  },
+  "dartls": {
+    "command": "dart",
+    "args": ["language-server", "--protocol=lsp"],
+    "fileTypes": [".dart"],
+    "rootMarkers": ["pubspec.yaml"]
+  },
+  "lua-language-server": {
+    "command": "lua-language-server",
+    "args": [],
+    "fileTypes": [".lua"],
+    "rootMarkers": [".luarc.json", ".luarc.jsonc", ".git"]
+  },
+  "bashls": {
+    "command": "bash-language-server",
+    "args": ["start"],
+    "fileTypes": [".sh", ".bash", ".zsh"],
+    "rootMarkers": [".git"]
+  },
+  "ruby-lsp": {
+    "command": "ruby-lsp",
+    "args": [],
+    "fileTypes": [".rb", ".rake", ".gemspec"],
+    "rootMarkers": ["Gemfile", ".git"]
+  },
+  "intelephense": {
+    "command": "intelephense",
+    "args": ["--stdio"],
+    "fileTypes": [".php"],
+    "rootMarkers": ["composer.json", ".git"]
+  },
+  "vue-language-server": {
+    "command": "vue-language-server",
+    "args": ["--stdio"],
+    "fileTypes": [".vue"],
+    "rootMarkers": ["tsconfig.json", "package.json"]
+  },
+  "svelte": {
+    "command": "svelteserver",
+    "args": ["--stdio"],
+    "fileTypes": [".svelte"],
+    "rootMarkers": ["svelte.config.js", "svelte.config.mjs", "package.json"]
+  },
+  "yamlls": {
+    "command": "yaml-language-server",
+    "args": ["--stdio"],
+    "fileTypes": [".yaml", ".yml"],
+    "rootMarkers": [".git"]
+  },
+  "terraformls": {
+    "command": "terraform-ls",
+    "args": ["serve"],
+    "fileTypes": [".tf", ".tfvars"],
+    "rootMarkers": [".terraform", "main.tf", ".git"]
+  }
+}

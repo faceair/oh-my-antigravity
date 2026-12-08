@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-INJECTED_MARKER = "## Runtime (`agy-eval`)"
+INJECTED_MARKER = "# Runtime (`agy-eval`)"
 RULES_PATH = Path(__file__).resolve().parent.parent / "prompts" / "runtime_rules.md"
 
 

@@ -76,7 +76,15 @@ const PRELUDE_GLOBAL_KEYS = [
 	"phase",
 	"cwd",
 	"read",
+	"readMany",
 	"write",
+	"edit",
+	"editMany",
+	"glob",
+	"rg",
+	"sh",
+	"ssh",
+	"fetchPage",
 	"env",
 ];
 
@@ -120,6 +128,12 @@ function coerceImageBase64(data: unknown): string | null {
 		}
 	}
 	return null;
+}
+
+function isPlainObjectWithMultilineStrings(value: unknown): value is Record<string, unknown> {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	if (Object.getPrototypeOf(value) !== Object.prototype) return false;
+	return Object.values(value as Record<string, unknown>).some(v => typeof v === "string" && v.includes("\n"));
 }
 
 function compiles(source: string): boolean {
@@ -331,6 +345,20 @@ export class JsRuntime {
 
 	echo(value: unknown, hooks: RuntimeHooks): void {
 		if (value === undefined) return;
+		if (isPlainObjectWithMultilineStrings(value)) {
+			const sections: string[] = [];
+			for (const [k, v] of Object.entries(value)) {
+				const body = typeof v === "string" ? v : Bun.inspect(v, { colors: false, depth: 4 });
+				sections.push(`=== ${k} ===\n${body}`);
+			}
+			hooks.onText(`${sections.join("\n\n")}\n`);
+			return;
+		}
+		if (Array.isArray(value) && value.some(v => typeof v === "string" && v.includes("\n"))) {
+			const parts = value.map(v => (typeof v === "string" ? v : Bun.inspect(v, { colors: false, depth: 4 })));
+			hooks.onText(`${parts.join("\n")}\n`);
+			return;
+		}
 		logConsoleArgs("log", [value], hooks);
 	}
 

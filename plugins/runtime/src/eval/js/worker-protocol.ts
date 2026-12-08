@@ -1,4 +1,3 @@
-import type { MessagePort } from "node:worker_threads";
 import { ToolAbortError, ToolError } from "../../contracts";
 import type { EvalDisplayOutput } from "../types";
 
@@ -28,12 +27,13 @@ export function evalErrorPayload(error: unknown): RunErrorPayload {
 	if (!(error instanceof Error)) {
 		return { message: String(error) };
 	}
+	const isToolError = error instanceof ToolError;
 	return {
 		name: error.name,
 		message: error.message,
-		stack: error.stack,
+		stack: isToolError ? undefined : error.stack,
 		isAbort: error instanceof ToolAbortError || error.name === "AbortError",
-		isToolError: error instanceof ToolError,
+		isToolError,
 	};
 }
 
@@ -48,7 +48,11 @@ export function errorFromRunPayload(payload: RunErrorPayload): Error {
 	const ctor = payload.isToolError ? ToolError : Error;
 	const error = new ctor(payload.message);
 	if (payload.name) error.name = payload.name;
-	if (payload.stack) error.stack = payload.stack;
+	if (payload.stack) {
+		error.stack = payload.stack;
+	} else if (payload.isToolError) {
+		error.stack = `${error.name}: ${error.message}`;
+	}
 	return error;
 }
 
@@ -74,11 +78,6 @@ export type WorkerOutbound =
 	| { type: "result"; runId: string; ok: false; error: RunErrorPayload }
 	| { type: "log"; level: "debug" | "warn" | "error"; msg: string; meta?: Record<string, unknown> }
 	| { type: "closed" };
-
-export interface WorkerOutboxMessage {
-	type: "outbox";
-	port: MessagePort;
-}
 
 export interface Transport {
 	send(msg: WorkerOutbound): void;

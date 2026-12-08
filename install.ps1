@@ -275,6 +275,8 @@ if ($SkipRuntime) {
     Write-Utf8NoBom `
         -Path (Join-Path $LocalBinDir "agy-eval.cmd") `
         -Content "@echo off`r`n`"$PythonExe`" `"$EvalScript`" %*`r`n"
+    $LegacyLspCmd = Join-Path $LocalBinDir "agy-lsp.cmd"
+    if (Test-Path $LegacyLspCmd) { Remove-Item $LegacyLspCmd -Force }
 
     Push-Location $RuntimeDst
     try {

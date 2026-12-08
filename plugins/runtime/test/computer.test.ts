@@ -421,7 +421,6 @@ describe("Computer Eval Prelude", () => {
 		expect(computerPrelude.name).toBe("computer");
 		expect(computerPrelude.exports).toEqual(["computer"]);
 		expect(computerPrelude.javascript).not.toContain("win.act");
-		expect(computerPrelude.python).not.toContain("def act(");
 
 		expect(computerPrelude.describeCall?.({ action: "capabilities" }, undefined).call).toBe("capabilities");
 		expect(
@@ -552,62 +551,6 @@ describe("Computer Eval Prelude", () => {
 		);
 		expect(closeRes.isError).toBe(false);
 		expect(textOf(closeRes)).toContain("string");
-	});
-
-	test("Python Eval integration: capabilities, displays, apps.list, and read_only guards", async () => {
-		const { svc } = newEvalWithComputer();
-		const workDir = createTempDir("comp-py-work-");
-		const stateDir = createTempDir("comp-py-state-");
-		const session = makeSession("comp-py", workDir, stateDir);
-
-		const pyRes = await svc.execute(
-			{
-				language: "py",
-				code: `
-import json
-caps = await computer.capabilities()
-displays_ok = False
-if caps.get("capturePermission") == "granted":
-    displays = await computer.displays()
-    displays_ok = isinstance(displays, list)
-else:
-    try:
-        await computer.displays()
-    except Exception as exc:
-        displays_ok = "PermissionDenied:" in str(exc)
-apps = await computer.apps.list(runningOnly=True)
-ro_caps = await computer.run("return desktop.capabilities()", read_only=True)
-
-clip_err = ""
-try:
-    await computer.run("await desktop.clipboard.write('nope')", read_only=True)
-except Exception as exc:
-    clip_err = str(exc)
-
-click_err = ""
-try:
-    await computer.run("await desktop.click(1, 1)", read_only=True)
-except Exception as exc:
-    click_err = str(exc)
-
-print(json.dumps({
-    "backend": caps["backend"],
-    "roBackend": ro_caps["backend"],
-    "displaysOk": displays_ok,
-    "appsOk": isinstance(apps, list) and len(apps) > 0,
-    "clipErr": clip_err,
-    "clickErr": click_err,
-}))
-`,
-			},
-			session,
-		);
-		expect(pyRes.isError).toBe(false);
-		const out = textOf(pyRes);
-		expect(out).toContain('"displaysOk": true');
-		expect(out).toContain('"appsOk": true');
-		expect(out).toContain("read-only run: 'clipboard.write' requires read_only: false");
-		expect(out).toContain("read-only run: 'click' requires read_only: false");
 	});
 
 	test("Coordinate-safe capture caps, screenshot emission, control confirmation, escape-stop, and turn lifecycle", async () => {

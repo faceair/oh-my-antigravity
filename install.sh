@@ -136,6 +136,7 @@ else
   chmod +x "$PLUGINS_DIR/runtime/src/daemon.ts"
   mkdir -p "$HOME/.local/bin"
   ln -sf "$PLUGINS_DIR/runtime/scripts/eval_cli.py" "$HOME/.local/bin/agy-eval"
+  rm -f "$HOME/.local/bin/agy-lsp"
   (
     cd "$PLUGINS_DIR/runtime"
     "$BUN_BIN" install --offline --production >/dev/null 2>&1 || "$BUN_BIN" install --production

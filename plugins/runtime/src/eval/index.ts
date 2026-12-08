@@ -1,5 +1,3 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
 import {
 	type ContentBlock,
 	type EvalPrelude,
@@ -13,7 +11,6 @@ import { IdleTimeout } from "./idle-timeout";
 import { prepareEvalSource } from "./input";
 import { executeJs } from "./js";
 import { disposeAllVmContexts, resetVmContext } from "./js/context-manager";
-import { disposeAllPySessions, executePy, resetPySession } from "./py";
 import type { EvalDisplayOutput, EvalLanguage, EvalStatusEvent } from "./types";
 
 export { IdleTimeout } from "./idle-timeout";
@@ -28,7 +25,7 @@ export {
 } from "./types";
 
 export interface EvalExecuteParams {
-	language: EvalLanguage;
+	language?: EvalLanguage;
 	code: string;
 	title?: string;
 	timeout?: number; // seconds, default 30, 0 disables
@@ -47,23 +44,12 @@ export interface EvalExecutionDetails {
 }
 
 const DEFAULT_TIMEOUT_SECONDS = 30;
-const INLINE_OUTPUT_MAX_BYTES = 64 * 1024;
 
 function resolveTimeoutMs(timeoutSeconds: number | undefined): number | undefined {
 	if (timeoutSeconds === 0) return undefined;
 	const effective = timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
 	if (!Number.isFinite(effective) || effective <= 0) return undefined;
 	return Math.max(1, Math.round(effective * 1000));
-}
-
-function truncateUtf8Bytes(text: string, maxBytes: number): string {
-	const buf = Buffer.from(text, "utf8");
-	if (buf.byteLength <= maxBytes) return text;
-	let end = maxBytes;
-	while (end > 0 && (buf[end] & 0xc0) === 0x80) {
-		end--;
-	}
-	return buf.subarray(0, end).toString("utf8");
 }
 
 function extractImages(displayOutputs: readonly EvalDisplayOutput[]): ImageContentBlock[] {
@@ -89,25 +75,12 @@ async function formatToolResult(
 ): Promise<ToolResult<EvalExecutionDetails>> {
 	const images = extractImages(displayOutputs);
 	const totalBytes = Buffer.byteLength(rawOutput, "utf8");
-	let truncated = false;
-	let artifactPath: string | undefined;
-	let text: string;
-
-	if (totalBytes > INLINE_OUTPUT_MAX_BYTES) {
-		truncated = true;
-		const artifactId = crypto.randomUUID();
-		const artifactsDir = path.join(outcome.stateDir, "artifacts");
-		await fs.promises.mkdir(artifactsDir, { recursive: true });
-		artifactPath = path.join(artifactsDir, `eval-${artifactId}.log`);
-		await Bun.write(artifactPath, rawOutput);
-		const notice = `\n\n[output truncated at 64 KiB (${totalBytes} bytes total); full output saved to ${artifactPath}]`;
-		const headBudget = Math.max(0, INLINE_OUTPUT_MAX_BYTES - Buffer.byteLength(notice, "utf8"));
-		text = `${truncateUtf8Bytes(rawOutput, headBudget)}${notice}`;
-	} else if (rawOutput.length === 0) {
-		text = images.length > 0 ? `(displayed ${images.length} image(s); no text output)` : "(no output)";
-	} else {
-		text = rawOutput;
-	}
+	const text =
+		rawOutput.length === 0
+			? images.length > 0
+				? `(displayed ${images.length} image(s); no text output)`
+				: "(no output)"
+			: rawOutput;
 
 	const content: ContentBlock[] = [{ type: "text", text }, ...images];
 	const isError = outcome.cancelled || outcome.exitCode !== 0;
@@ -120,9 +93,8 @@ async function formatToolResult(
 			...(outcome.title !== undefined ? { title: outcome.title } : {}),
 			exitCode: outcome.exitCode,
 			cancelled: outcome.cancelled,
-			truncated,
+			truncated: false,
 			totalBytes,
-			...(artifactPath !== undefined ? { artifactPath } : {}),
 			imageCount: images.length,
 		},
 	};
@@ -167,39 +139,19 @@ export class EvalService {
 		};
 
 		try {
-			if (params.language === "js") {
-				const result = await executeJs({
-					code: prepared.code,
-					session,
-					preludes: this.#preludes,
-					filename: prepared.filename,
-					packages: prepared.packages,
-					reset: params.reset,
-					timeoutMs,
-					signal: combinedSignal,
-					onStatus,
-				});
-				return await formatToolResult(result.output, result.displayOutputs, {
-					language: "js",
-					title: params.title,
-					exitCode: result.exitCode,
-					cancelled: result.cancelled,
-					stateDir: session.stateDir,
-				});
-			}
-
-			const result = await executePy({
+			const result = await executeJs({
 				code: prepared.code,
 				session,
 				preludes: this.#preludes,
 				filename: prepared.filename,
+				packages: prepared.packages,
 				reset: params.reset,
 				timeoutMs,
 				signal: combinedSignal,
 				onStatus,
 			});
 			return await formatToolResult(result.output, result.displayOutputs, {
-				language: "py",
+				language: "js",
 				title: params.title,
 				exitCode: result.exitCode,
 				cancelled: result.cancelled,
@@ -211,12 +163,12 @@ export class EvalService {
 	}
 
 	async disposeSession(sessionId: string): Promise<void> {
-		await Promise.allSettled([resetVmContext(sessionId), resetPySession(sessionId)]);
+		await Promise.allSettled([resetVmContext(sessionId)]);
 		await Promise.allSettled(Array.from(this.#preludes.values(), prelude => prelude.disposeSession?.(sessionId)));
 	}
 
 	async disposeAll(): Promise<void> {
-		await Promise.allSettled([disposeAllVmContexts(), disposeAllPySessions()]);
+		await Promise.allSettled([disposeAllVmContexts()]);
 		await Promise.allSettled(Array.from(this.#preludes.values(), prelude => prelude.disposeAll?.()));
 	}
 }

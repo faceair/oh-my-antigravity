@@ -1,6 +1,6 @@
 import { type ImageContentBlock, isRecord } from "../contracts";
 
-export type EvalLanguage = "py" | "js";
+export type EvalLanguage = "js";
 
 export interface EvalStatusEvent {
 	op: string;

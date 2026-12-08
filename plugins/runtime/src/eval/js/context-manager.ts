@@ -1,4 +1,4 @@
-import { MessageChannel, type MessagePort, receiveMessageOnPort } from "node:worker_threads";
+import { fileURLToPath } from "node:url";
 import {
 	type EvalPrelude,
 	type RuntimeSessionContext,
@@ -15,7 +15,6 @@ import {
 	type SessionSnapshot,
 	type WorkerInbound,
 	type WorkerOutbound,
-	type WorkerOutboxMessage,
 	errorFromRunPayload,
 	evalErrorPayload,
 } from "./worker-protocol";
@@ -268,7 +267,7 @@ async function acquireSession(
 
 	let startup!: Promise<JsSession>;
 	startup = (async (): Promise<JsSession> => {
-		const worker = spawnBunWorker();
+		const worker = spawnBunWorker(snapshot.cwd);
 		const session: JsSession = {
 			sessionId,
 			cwd: snapshot.cwd,
@@ -566,95 +565,102 @@ async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, reason
 	}
 }
 
-function spawnBunWorker(): JsEvalWorkerHandle {
-	const worker = new Worker(SOURCE_WORKER_ENTRY.href, { type: "module" });
-	const channel = new MessageChannel();
-	const outbox: WorkerOutboxMessage = { type: "outbox", port: channel.port2 };
-	worker.postMessage(outbox, [channel.port2]);
-	return wrapBunWorker(worker, channel.port1);
-}
-
-function wrapBunWorker(worker: Worker, outbox: MessagePort): JsEvalWorkerHandle {
+function spawnBunWorker(cwd: string): JsEvalWorkerHandle {
 	const handlers = new Set<(msg: WorkerOutbound) => void>();
-	const deliver = (data: unknown): void => {
-		for (const handler of handlers) handler(data as WorkerOutbound);
-	};
-	outbox.on("message", deliver);
-	outbox.unref();
-	let outboxOpen = true;
+	const errorHandlers = new Set<(err: Error) => void>();
+	let exited = false;
+	let stderrTail = "";
+
+	const entryPath = fileURLToPath(SOURCE_WORKER_ENTRY);
+	const proc = Bun.spawn([process.execPath, entryPath], {
+		cwd,
+		stdin: "ignore",
+		stdout: "ignore",
+		stderr: "pipe",
+		ipc(message) {
+			for (const handler of handlers) {
+				handler(message as WorkerOutbound);
+			}
+		},
+	});
+
+	if (proc.stderr && typeof proc.stderr !== "number") {
+		const reader = proc.stderr.getReader();
+		const dec = new TextDecoder();
+		void (async () => {
+			try {
+				while (true) {
+					const { done, value } = await reader.read();
+					if (done) break;
+					stderrTail = (stderrTail + dec.decode(value, { stream: true })).slice(-2000);
+				}
+			} catch {}
+		})();
+	}
+
+	void proc.exited.then(code => {
+		exited = true;
+		const detail = stderrTail.trim() ? `: ${stderrTail.trim().slice(-400)}` : "";
+		const err = new Error(`JS eval worker exited (code=${code})${detail}`);
+		for (const handler of errorHandlers) {
+			handler(err);
+		}
+	});
+
 	return {
 		send(msg) {
-			worker.postMessage(msg);
+			if (exited) throw new Error("JS eval worker has already exited");
+			proc.send(msg);
 		},
 		onMessage(handler) {
 			handlers.add(handler);
 			return () => handlers.delete(handler);
 		},
 		onError(handler) {
-			const onError = (event: ErrorEvent) => {
-				handler(errorFromWorkerEvent(event));
-			};
-			const onMessageError = (event: MessageEvent) => {
-				handler(new ToolError(`JS eval worker message error: ${String(event.data)}`));
-			};
-			const onClose = () => {
-				handler(new Error("JS eval worker exited"));
-			};
-			worker.addEventListener("error", onError);
-			worker.addEventListener("messageerror", onMessageError);
-			worker.addEventListener("close", onClose);
-			return () => {
-				worker.removeEventListener("error", onError);
-				worker.removeEventListener("messageerror", onMessageError);
-				worker.removeEventListener("close", onClose);
-			};
+			errorHandlers.add(handler);
+			return () => errorHandlers.delete(handler);
 		},
 		async close() {
+			if (exited) return true;
 			const { promise: closed, resolve } = Promise.withResolvers<boolean>();
 			let settled = false;
 			let sawClosedAck = false;
-			let sawWorkerExit = false;
+			let sawExit = false;
 			let unsubscribe = (): void => {};
 			const finish = (value: boolean): void => {
 				if (settled) return;
 				settled = true;
 				clearTimeout(timeout);
 				unsubscribe();
-				worker.removeEventListener("close", onClose);
 				resolve(value);
 			};
 			const finishIfClosed = (): void => {
-				if (sawClosedAck && sawWorkerExit) finish(true);
-			};
-			const onClose = (): void => {
-				sawWorkerExit = true;
-				finishIfClosed();
+				if (sawClosedAck && sawExit) finish(true);
 			};
 			unsubscribe = this.onMessage(msg => {
 				if (msg.type !== "closed") return;
 				sawClosedAck = true;
 				finishIfClosed();
 			});
-			worker.addEventListener("close", onClose);
+			void proc.exited.then(() => {
+				sawExit = true;
+				finishIfClosed();
+			});
 			const timeout = setTimeout(() => finish(false), WORKER_CLOSE_TIMEOUT_MS);
 			timeout.unref?.();
-			worker.postMessage({ type: "close" } satisfies WorkerInbound);
+			try {
+				proc.send({ type: "close" } satisfies WorkerInbound);
+			} catch {
+				finish(false);
+			}
 			return await closed;
 		},
 		async terminate() {
-			worker.terminate();
-			if (!outboxOpen) return;
-			outboxOpen = false;
-			for (let received = receiveMessageOnPort(outbox); received; received = receiveMessageOnPort(outbox)) {
-				deliver(received.message);
+			if (!exited) {
+				try {
+					proc.kill();
+				} catch {}
 			}
-			outbox.close();
 		},
 	};
-}
-
-function errorFromWorkerEvent(event: ErrorEvent): Error {
-	if (event.error instanceof Error) return event.error;
-	if (event.message) return new Error(event.message);
-	return new Error("Unknown JS eval worker error");
 }

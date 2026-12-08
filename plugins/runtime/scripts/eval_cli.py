@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`agy-eval` CLI: on-demand retained Python/JS eval, Chrome Relay browser, and native desktop computer use.
+"""`agy-eval` CLI: on-demand retained Bun JS eval, LSP, Chrome Relay browser, and native desktop computer use.
 
 Auto-starts the local background runtime daemon (`src/daemon.ts`) on first use
 and isolates state per `ANTIGRAVITY_CONVERSATION_ID`.
@@ -213,14 +213,14 @@ def _save_image_block(block: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="agy-eval",
-        description="Retained Python/JS eval, Chrome Relay browser, and native desktop computer CLI.",
+        description="Retained Bun JS eval, LSP, Chrome Relay browser, and native desktop computer CLI.",
     )
     p.add_argument(
         "target",
         nargs="?",
-        default="py",
-        choices=["py", "js", "status", "close", "install-relay"],
-        help="Language (`py` default, `js`) or control action (`status`, `close`, `install-relay`).",
+        default="js",
+        choices=["js", "status", "close", "install-relay"],
+        help="Action: run JS (default; optional `js` keyword) or control (`status`, `close`, `install-relay`).",
     )
     p.add_argument("-c", "--code", help="Inline code string (otherwise read from stdin).")
     p.add_argument("-t", "--timeout", type=float, help="Execution timeout in seconds (0 for no limit).")

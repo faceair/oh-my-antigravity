@@ -5,7 +5,7 @@ import { type RuntimeSessionContext, ToolError, throwIfAborted } from "../contra
 import { normalizePackageRequirements } from "./package-requirements";
 
 export interface EvalSourceInput {
-	language: "py" | "js";
+	language?: "js";
 	code: string;
 }
 
@@ -108,14 +108,11 @@ export async function prepareEvalSource(
 	throwIfAborted(signal);
 	const command = /^%(load|pip|bun)(?:[ \t]+([\s\S]*))?$/.exec(input.code.trim());
 	if (!command) return { code: input.code };
-	if (input.language === "py" && command[1] === "pip") {
-		return { code: input.code };
-	}
 
 	const rawArgs = command[2] ?? "";
 	if (/[\r\n]/.test(rawArgs)) {
 		throw new ToolError(
-			"Use %load, %pip, and %bun as standalone cells; run subsequent code in another eval call.",
+			"Use %load and %bun as standalone cells; run subsequent code in another eval call.",
 		);
 	}
 
@@ -124,9 +121,6 @@ export async function prepareEvalSource(
 		throw new ToolError("Use %bun add for JavaScript dependencies.");
 	}
 	if (command[1] === "bun") {
-		if (input.language === "py") {
-			throw new ToolError("Use %pip install for Python dependencies.");
-		}
 		if (args[0] !== "add" || args.length < 2) {
 			throw new ToolError("Usage: %bun add <package requirements...>. Quote requirements containing spaces.");
 		}

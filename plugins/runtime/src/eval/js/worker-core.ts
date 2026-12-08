@@ -54,6 +54,25 @@ function foldFloatingRejections(active: ActiveRun, result: RunResult, hooks: Run
 	return folded;
 }
 
+function isPromiseLike(val: unknown): val is PromiseLike<unknown> {
+	return (typeof val === "object" || typeof val === "function") && val !== null && typeof (val as { then?: unknown }).then === "function";
+}
+
+async function resolveShallowPromises(val: unknown): Promise<unknown> {
+	if (isPromiseLike(val)) return await val;
+	if (Array.isArray(val) && val.some(isPromiseLike)) {
+		return await Promise.all(val);
+	}
+	if (val && typeof val === "object" && Object.getPrototypeOf(val) === Object.prototype) {
+		const entries = Object.entries(val as Record<string, unknown>);
+		if (entries.some(([, v]) => isPromiseLike(v))) {
+			const resolved = await Promise.all(entries.map(async ([k, v]) => [k, isPromiseLike(v) ? await v : v] as const));
+			return Object.fromEntries(resolved);
+		}
+	}
+	return val;
+}
+
 export class WorkerCore {
 	#transport: Transport;
 	#runtime: JsRuntime | null = null;
@@ -185,11 +204,12 @@ export class WorkerCore {
 			const runtime = this.#ensureRuntime(snapshot);
 			runtime.setCwd(snapshot.cwd);
 			runtime.syncPreludes(snapshot.preludes ?? []);
-			const value = await runtime.run(code, filename, hooks, {
+			const rawValue = await runtime.run(code, filename, hooks, {
 				runId,
 				cwd: snapshot.cwd,
 				localRoots: snapshot.localRoots ?? {},
 			});
+			const value = await resolveShallowPromises(rawValue);
 			runtime.echo(value, hooks);
 			result = { type: "result", runId, ok: true };
 		} catch (error) {

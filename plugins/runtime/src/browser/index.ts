@@ -19,7 +19,6 @@ import { getActiveBrowserInstances, loadRelayModule, parseEnvRelayUrl, type Rela
 import { detectNativeOverlaysOverBrowser } from "./native-windows";
 // @ts-expect-error Bun imports this JavaScript source as text instead of evaluating its module shape.
 import browserJavascript from "./prelude.js" with { type: "text" };
-import browserPython from "./prelude.py" with { type: "text" };
 import { tabCallBudgetSeconds, type TabCallStep } from "./tab-call";
 import type { ScreenshotResult } from "./tab-protocol";
 import { DEFAULT_TAB_NAME, type OpenTabParams, TabSupervisor, describeBrowserArgs } from "./tab-supervisor";
@@ -151,7 +150,6 @@ export function createBrowserPrelude(options: BrowserPreludeOptions = {}): Brows
 		name: "browser",
 		exports: ["browser"],
 		javascript: compiledJavascript,
-		python: browserPython,
 
 		describeCall(parameters: unknown, cellTimeoutMs: number | undefined): PreludeCallInfo {
 			const call = describeCallForStatus(parameters) ?? "browser()";

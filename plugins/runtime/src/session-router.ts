@@ -9,6 +9,8 @@ import { createBrowserPrelude, type BrowserPreludeController } from "./browser";
 import { createComputerPrelude, type ComputerPreludeController } from "./computer";
 import { isRecord, type RuntimeSessionContext, type ToolResult } from "./contracts";
 import { EvalService, type EvalExecuteParams } from "./eval";
+import { LspManager } from "./lsp/manager";
+import { createLspPrelude } from "./lsp/prelude";
 import { detectUsedPreludes, formatPreludeGuides, type PreludeGuideName } from "./prelude-guides";
 
 export interface SessionSnapshot {
@@ -26,6 +28,7 @@ export interface RouterOptions {
 	pluginRoot?: string;
 	sessionIdleTtlMs?: number;
 	reapIntervalMs?: number;
+	lspManager?: LspManager;
 }
 
 function sanitizeSessionFileKey(sessionId: string): string {
@@ -60,6 +63,7 @@ export class RuntimeSessionRouter {
 	readonly evalService: EvalService;
 	readonly computerPrelude: ComputerPreludeController;
 	readonly browserPrelude: BrowserPreludeController;
+	readonly lspManager: LspManager;
 	readonly #sessions = new Map<string, SessionSnapshot>();
 	readonly #activeSessionIds = new Set<string>();
 	readonly #turnInFlight = new Map<string, boolean>();
@@ -81,8 +85,9 @@ export class RuntimeSessionRouter {
 
 		this.computerPrelude = createComputerPrelude();
 		this.browserPrelude = createBrowserPrelude({ stateDir: this.stateDir });
+		this.lspManager = options.lspManager ?? new LspManager({ stateDir: this.stateDir, idleTimeoutMs: this.#sessionIdleTtlMs });
 		this.evalService = new EvalService({
-			preludes: [this.browserPrelude, this.computerPrelude],
+			preludes: [this.browserPrelude, this.computerPrelude, createLspPrelude(this.lspManager)],
 		});
 
 		const intervalMs = options.reapIntervalMs ?? DEFAULT_REAP_INTERVAL_MS;
@@ -268,16 +273,13 @@ export class RuntimeSessionRouter {
 			this.browserPrelude.getBrowserStatus(ctx.sessionId),
 			this.computerPrelude.getComputerStatus(ctx.sessionId),
 		]);
-		const pythonBin = Bun.which("python3") ?? Bun.which("python") ?? null;
 		return {
 			sessionId: ctx.sessionId,
 			cwd: ctx.cwd,
 			modelName: ctx.modelName,
 			stateDir: this.stateDir,
-			runtimes: {
-				js: { available: true, bunVersion: Bun.version },
-				py: { available: pythonBin !== null, interpreter: pythonBin },
-			},
+			runtime: { engine: "bun", version: Bun.version },
+			lsp: { activeServers: this.lspManager.activeServerCount() },
 			browser,
 			computer,
 		};

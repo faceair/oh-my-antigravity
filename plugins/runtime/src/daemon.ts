@@ -4,14 +4,15 @@
  * - POSIX: listens on Unix socket `<stateDir>/runtime.sock` (mode 0600).
  * - Windows (or `OMP_RUNTIME_TRANSPORT=tcp`): listens on `127.0.0.1:0` with a
  *   random per-daemon auth token written to `<stateDir>/runtime.endpoint.json`.
- * Serves retained Python/JS eval kernels, Chrome Relay `browser`, and native
- * desktop `computer`, evicts idle sessions after 30m, and auto-exits when idle.
+ * Serves the retained Bun JS eval runtime, pooled LSP (`agy-lsp`), Chrome Relay
+ * `browser`, and native desktop `computer`, evicting idle sessions/LSPs after 30m.
  */
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
 import { isRecord, ToolAbortError, ToolError } from "./contracts";
+import { LspManager, type LspRequest } from "./lsp/manager";
 import { RuntimeSessionRouter, type RouterOptions } from "./session-router";
 
 const DAEMON_IDLE_EXIT_MS = 30 * 60 * 1000;
@@ -28,6 +29,7 @@ export interface DaemonOptions extends RouterOptions {
 
 export class RuntimeDaemon {
 	readonly router: RuntimeSessionRouter;
+	readonly lsp: LspManager;
 	readonly transport: DaemonTransport;
 	readonly sockPath: string;
 	readonly endpointPath: string;
@@ -40,23 +42,27 @@ export class RuntimeDaemon {
 	#activeAborts = new Map<string, Set<AbortController>>();
 
 	constructor(options: DaemonOptions = {}) {
+		const idleExitMs = options.idleExitMs ?? DAEMON_IDLE_EXIT_MS;
 		this.router = new RuntimeSessionRouter(options);
+		this.lsp = this.router.lspManager;
 		const envTransport = process.env.OMP_RUNTIME_TRANSPORT?.trim().toLowerCase();
 		this.transport =
 			options.transport ??
 			(envTransport === "tcp" || process.platform === "win32" ? "tcp" : "unix");
 		this.sockPath = options.sockPath ?? path.join(this.router.stateDir, "runtime.sock");
 		this.endpointPath = options.endpointPath ?? path.join(this.router.stateDir, "runtime.endpoint.json");
-		const idleExitMs = options.idleExitMs ?? DAEMON_IDLE_EXIT_MS;
 		if (idleExitMs > 0) {
 			this.#idleTimer = setInterval(() => {
-				if (
-					this.#inFlight === 0 &&
-					this.router.activeSessionCount() === 0 &&
-					Date.now() - this.#lastRequestAt >= idleExitMs
-				) {
-					void this.shutdown().then(() => process.exit(0));
-				}
+				void this.lsp.reapIdle().then(() => {
+					if (
+						this.#inFlight === 0 &&
+						this.router.activeSessionCount() === 0 &&
+						this.lsp.activeServerCount() === 0 &&
+						Date.now() - this.#lastRequestAt >= idleExitMs
+					) {
+						void this.shutdown().then(() => process.exit(0));
+					}
+				});
 			}, IDLE_CHECK_INTERVAL_MS);
 			this.#idleTimer.unref?.();
 		}
@@ -185,16 +191,15 @@ export class RuntimeDaemon {
 		conn.once("close", onClose);
 		try {
 			if (op === "eval") {
-				const language = msg.language;
-				if (language !== "py" && language !== "js") {
-					throw new ToolError("eval requires language to be 'py' or 'js'");
+				if (msg.language !== undefined && msg.language !== "js") {
+					throw new ToolError("agy-eval uses a unified Bun JS runtime (Python kernel has been removed).");
 				}
 				if (typeof msg.code !== "string") {
 					throw new ToolError("eval requires a string 'code' parameter");
 				}
 				const result = await this.router.executeEval(
 					{
-						language,
+						language: "js",
 						code: msg.code,
 						timeout: typeof msg.timeout === "number" ? msg.timeout : undefined,
 						reset: typeof msg.reset === "boolean" ? msg.reset : undefined,
@@ -222,11 +227,41 @@ export class RuntimeDaemon {
 				if (!conn.destroyed) {
 					conn.end(JSON.stringify({ ok: true, data: { closed } }) + "\n");
 				}
+			} else if (op === "lsp") {
+				const action = msg.action;
+				if (typeof action !== "string") {
+					throw new ToolError("lsp requires a string 'action' parameter");
+				}
+				const data = await this.lsp.handle({
+					action: action as LspRequest["action"],
+					cwd: typeof msg.cwd === "string" && msg.cwd ? msg.cwd : process.cwd(),
+					file: typeof msg.file === "string" ? msg.file : undefined,
+					files: Array.isArray(msg.files)
+						? msg.files.filter((x): x is string => typeof x === "string")
+						: undefined,
+					line: typeof msg.line === "number" ? msg.line : undefined,
+					col: typeof msg.col === "number" ? msg.col : undefined,
+					symbol: typeof msg.symbol === "string" ? msg.symbol : undefined,
+					query: typeof msg.query === "string" ? msg.query : undefined,
+					kind:
+						msg.kind === "definition" || msg.kind === "type_definition" || msg.kind === "implementation"
+							? msg.kind
+							: undefined,
+					includeDeclaration:
+						typeof msg.includeDeclaration === "boolean" ? msg.includeDeclaration : undefined,
+					newName: typeof msg.newName === "string" ? msg.newName : undefined,
+					apply: typeof msg.apply === "boolean" ? msg.apply : undefined,
+					actionIndex: typeof msg.actionIndex === "number" ? msg.actionIndex : undefined,
+				});
+				if (!conn.destroyed) {
+					conn.end(JSON.stringify({ ok: true, data }) + "\n");
+				}
 			} else if (op === "close_all") {
 				for (const sid of Array.from(this.#activeAborts.keys())) {
 					this.#abortSession(sid, "Runtime closed all sessions");
 				}
 				await this.router.disposeAll();
+				await this.lsp.disposeAll();
 				if (!conn.destroyed) {
 					conn.end(JSON.stringify({ ok: true, data: { closedAll: true } }) + "\n");
 				}
@@ -266,6 +301,7 @@ export class RuntimeDaemon {
 			fs.unlinkSync(this.endpointPath);
 		} catch {}
 		await this.router.disposeAll();
+		await this.lsp.disposeAll();
 	}
 }
 

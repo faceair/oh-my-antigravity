@@ -420,7 +420,6 @@ export function createComputerPrelude(
 		name: "computer",
 		exports: ["computer"],
 		javascript: computerPreludeAssets.javascript,
-		python: computerPreludeAssets.python,
 		describeCall(parameters: unknown): PreludeCallInfo {
 			const call = describeComputerCall(parameters) ?? "computer()";
 			if (isRecord(parameters) && (parameters.action === "run" || parameters.action === "call")) {

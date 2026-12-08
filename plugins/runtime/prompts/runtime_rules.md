@@ -13,7 +13,7 @@ Each conversation runs in its own persistent **Bun JS subprocess**:
 ### Invocation & Output Conventions
 - **Run**: `agy-eval [-t sec] [--reset] <<'EOF' ... EOF` (or `agy-eval -c "code"`).
 - **Control**: `agy-eval status | close [--all] | install-relay`.
-- **Return values**: All canonical helpers below return plain formatted strings (except `glob`, which returns `string[]`). Return `{ syms, refs }` directly for clean section output—never wrap string helper outputs in `JSON.stringify()`. Returned images are saved to a temp dir as `[image saved: /path]`.
+- **Return values**: All canonical helpers below return plain formatted strings (except `glob`, which returns `string[]`). Return strings or `{ syms, refs }` objects directly for clean multi-section output—avoid `JSON.stringify()` on multiline helper strings since it escapes newlines. Returned images are saved to a temp dir as `[image saved: /path]`.
 - **Output budget (< 9 KB per return)**: `run_command` truncates stdout at ~10 KB. Never dump raw wide `rg` results or multiple full files; filter/aggregate in JS before returning. If an output is still truncated to `steps/N/output.txt`, recover it in one shot via `read_file` (up to 46 KB / 800 lines, preserving all `line#hh|` anchors) or filter it in JS via `read(".../output.txt")` instead of re-running the command.
 
 ### Recommended Workflow by Case
@@ -26,7 +26,7 @@ Each conversation runs in its own persistent **Bun JS subprocess**:
 ### Canonical Helpers
 
 **LSP (Compiler-Exact Navigation & Refactoring — `:line` optional when symbol is given)**
-- `await lsp.symbols(["a.go", "b.go"])` — compact file symbol outlines with `start#hh-end#hh` anchors (struct/class fields inlined as `fields: ...`; pass `{ all: true }` to expand per-field anchors/types, or `{ query: "Name" }` for workspace-wide search).
+- `await lsp.symbols(["a.go", "b.go"])` — compact file symbol outlines with `start#hh-end#hh` anchors (struct/class fields inlined as `fields: ...`; pass `{ all: true }` as 2nd arg to expand fields). For workspace-wide search, call `await lsp.symbols({ query: "Name" })`.
 - `await lsp.refs("a.go", "Sym")` — all references across the workspace (`file:line#hh:col  <text>`).
 - `await lsp.calls("a.go", "Sym", { direction, depth })` — call hierarchy tree (`direction`: `"in" | "out" | "both"`, `depth`: default `2`) with `start#hh-end#hh` spans.
 - `await lsp.def("a.go", "Sym", { impl: true })` — jump to definition, type definition, or implementations.

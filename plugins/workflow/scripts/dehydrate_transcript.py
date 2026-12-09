@@ -59,9 +59,10 @@ def _summarize_tool_call(tc: dict[str, Any], full: bool = False) -> str:
     args = {k: _unquote_arg(v) for k, v in raw_args.items()}
 
     if name == "run_command":
-        cmd = str(args.get("CommandLine") or "").strip()
         if full:
-            return f"run_command:\n{cmd}"
+            parts = [f"  {k}: {v}" for k, v in args.items()]
+            return "run_command:\n" + "\n".join(parts)
+        cmd = str(args.get("CommandLine") or "").strip()
         first = cmd.splitlines()[0].strip() if cmd else ""
         lines = len(cmd.splitlines())
         suffix = f" ... ({lines} lines)" if lines > 1 else ""
@@ -86,13 +87,19 @@ def _summarize_tool_call(tc: dict[str, Any], full: bool = False) -> str:
         return "update_steps"
 
     if name == "invoke_subagent":
+        if full:
+            parts = [f"  {k}: {v}" for k, v in args.items()]
+            return "invoke_subagent:\n" + "\n".join(parts)
         tname = args.get("TypeName") or ""
         role = args.get("Role") or ""
         return f"invoke_subagent({tname}, role={role})"
 
     if name == "send_message":
+        if full:
+            parts = [f"  {k}: {v}" for k, v in args.items()]
+            return "send_message:\n" + "\n".join(parts)
         recip = args.get("Recipient") or ""
-        msg = _clip(str(args.get("Message") or ""), 80, full)
+        msg = _clip(str(args.get("Message") or ""), 80, False)
         return f"send_message({recip}): {msg}"
 
     if name == "ask_question":
@@ -213,6 +220,20 @@ def load_full_row(transcript_path: Path, target_step: int) -> dict[str, Any] | N
     return matched
 
 
+_AGENT_MSG_RE = re.compile(
+    r"\[Message\][^\n]*?\bsender=(\S+)[^\n]*?\bcontent=([\s\S]+)$"
+)
+
+
+def _extract_agent_message(content: str) -> tuple[str, str] | None:
+    body = content.split("<SYSTEM_MESSAGE>\n", 1)[-1]
+    body = re.sub(r"\n?</SYSTEM_MESSAGE>\s*$", "", body).strip()
+    m = _AGENT_MSG_RE.match(body)
+    if not m:
+        return None
+    return m.group(1).strip(), m.group(2).strip()
+
+
 def _is_ignored_system_message(content: str) -> bool:
     if not content:
         return True
@@ -250,6 +271,10 @@ def format_row(row: dict[str, Any], *, full: bool = False, transcript_path: Path
         return f"[S{step}] USER:\n{_clip(clean, 1500, full)}\n\n"
 
     if tp == "SYSTEM_MESSAGE":
+        msg = _extract_agent_message(text)
+        if msg is not None:
+            sender, body = msg
+            return f"[S{step}] MESSAGE (from {sender}):\n{_clip(body, PREVIEW_TEXT_LIMIT, full)}\n\n"
         if _is_ignored_system_message(text):
             return ""
         if "Stop hook blocked termination:" in text:
@@ -306,7 +331,20 @@ def format_calls_only(rows: list[dict[str, Any]], *, full: bool = False, transcr
                 if name in SKIP_TOOLS:
                     continue
                 out.append(f"[S{step}] CALL: {_summarize_tool_call(tc, full=full)}")
-        elif tp not in ("USER_INPUT", "SYSTEM_MESSAGE", "CHECKPOINT"):
+        elif tp == "SYSTEM_MESSAGE":
+            text = row.get("content")
+            if isinstance(text, str) and text.strip():
+                msg = _extract_agent_message(text)
+                if msg is not None:
+                    sender, body = msg
+                    if full:
+                        out.append(f"[S{step}] MSG ({sender}):\n{body}")
+                    else:
+                        first_lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
+                        if first_lines:
+                            summary = _clip(" | ".join(first_lines[:2]), 180, False)
+                            out.append(f"[S{step}] MSG ({sender}): {summary}")
+        elif tp not in ("USER_INPUT", "CHECKPOINT"):
             text = row.get("content")
             if isinstance(text, str) and text.strip():
                 first_lines = [
@@ -315,8 +353,11 @@ def format_calls_only(rows: list[dict[str, Any]], *, full: bool = False, transcr
                     if ln.strip() and not ln.startswith(("Created At:", "Completed At:"))
                 ]
                 if first_lines:
-                    summary = _clip(" | ".join(first_lines[:2]), 180, full)
-                    out.append(f"[S{step}] OUT:  {summary}")
+                    if full:
+                        out.append(f"[S{step}] OUT:\n" + "\n".join(first_lines))
+                    else:
+                        summary = _clip(" | ".join(first_lines[:2]), 180, False)
+                        out.append(f"[S{step}] OUT:  {summary}")
     return "\n".join(out) + ("\n" if out else "")
 
 

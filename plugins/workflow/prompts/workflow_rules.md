@@ -42,20 +42,29 @@ Keep the implementation turn focused solely on building and verifying. After any
 - **Cohesion & Boundaries**: Co-locate state mutations and invariants on the owning domain type (not scattered helpers), with clean layer boundaries and idioms matching surrounding code.
 - **End-to-End Wiring & Cutover**: Verify real entrypoints, configs, and codecs are wired producer→consumer (not just unit-test constructors); collapse duplicate wheels and delete dead code, unused fields, leftover shims, and mock-only or tautological tests.
 
-### 3. `reviewer` Gate (`agy-reviewer` CLI in `$PATH`)
+### 3. `reviewer` Gate <!-- if:reviewer_codex -->(`agy-reviewer` CLI in `$PATH`)<!-- endif --><!-- if:reviewer_builtin -->(built-in `reviewer` subagent)<!-- endif -->
 - **When to Run**:
   - **Skip** only for doc/config/comment tweaks or self-contained leaf fixes (<~30 lines, narrow blast radius, fully verified by local tests).
   - **Run** (after Self-Review and before commit/delivery, tracked in `update_steps`) for changes to shared/core logic with wide fan-out, multi-file refactors, schema/API cutovers, high-risk invariants (protocols, concurrency, persistence, auth, state machines), or whenever affected callers/tests cannot be run locally.
   - Also use early (`-m design`) for competing designs, or mid-flight (`-m triage`) after 2 failed fix attempts.
+<!-- if:reviewer_codex -->
 - **How to Call (Event-Driven Background Tasks)**:
-  - Launch `agy-reviewer [-m design|review|triage] <<'EOF' ... EOF` via `run_command(..., WaitMsBeforeAsync=500)`. Zero flags are required (`cwd` and conversation history are auto-detected from env), and exit **automatically wakes Main**—never poll in a loop.
+  - Launch <!-- if:posix -->`agy-reviewer [-m design|review|triage] <<'EOF' ... EOF`<!-- endif --><!-- if:windows -->`@' ... '@ | agy-reviewer [-m design|review|triage]`<!-- endif --> via `run_command(..., WaitMsBeforeAsync=500)`. Zero flags are required (`cwd` and conversation history are auto-detected from env), and exit **automatically wakes Main**—never poll in a loop.
   - Include in stdin: user intent, hard constraints, non-goals, diff / `file:line` scope, and verification output.
-  - For multi-subsystem or multi-risk changes, launch multiple parallel `run_command(WaitMsBeforeAsync=500)` calls (one per slice, overlapping files where needed to catch cross-boundary seams) so each slice wakes Main independently. Use `manage_task(status|kill)` to inspect or cancel running reviews.
+  - For multi-subsystem or multi-risk changes, launch multiple parallel `run_command(WaitMsBeforeAsync=500)` calls (one per slice, overlapping files where needed to catch cross-boundary seams) so each slice wakes Main independently. Use `manage_task(status|kill)` to inspect or cancel running reviews. If `agy-reviewer` fails because Codex CLI is unavailable or unauthenticated, fall back to `invoke_subagent(TypeName: "reviewer", Role: "Independent Reviewer", Prompt: "...")`.
+<!-- endif -->
+<!-- if:reviewer_builtin -->
+- **How to Call (Built-In Read-Only Subagent)**:
+  - Launch `invoke_subagent(TypeName: "reviewer", Role: "Independent Reviewer", Prompt: "...")` (keep default `Model: "inherit"`); it runs asynchronously in the background and messages Main on completion—never poll in a loop.
+  - Include in the prompt: mode (`design` / `review` / `triage`), raw user intent, hard constraints, non-goals, diff / `file:line` scope, and verification output.
+  - For multi-subsystem or multi-risk changes, launch multiple parallel `reviewer` subagents (one per slice, overlapping files where needed to catch cross-boundary seams).
+<!-- endif -->
 - **Triage & Anti-Over-Defense**:
   - Main owns final decisions and **independently re-grades reviewer severity**.
   - Actively push back on over-defensive findings (hypothetical or unreachable edge cases, redundant boundary checks, speculative fallbacks/shims, or heavy plumbing dressed up as `P1`).
   - Fix only real core-path, data, funds, or security defects—and cheap, realistic edge cases with the minimal local guard. Reject findings whose complexity outweighs their impact without chasing a rubber-stamp `APPROVE`.
-  - Re-verify accepted `P0–P1` fixes via `agy-reviewer -r <session_id> <<'EOF' ... EOF` (`WaitMsBeforeAsync=500`) and close the gate once only rejected items or unactioned `P2`s remain.
+  - Re-verify accepted `P0–P1` fixes via <!-- if:reviewer_codex --><!-- if:posix -->`agy-reviewer -r <session_id> <<'EOF' ... EOF`<!-- endif --><!-- if:windows -->`@' ... '@ | agy-reviewer -r <session_id>`<!-- endif --> (`WaitMsBeforeAsync=500`)<!-- endif --><!-- if:reviewer_builtin -->`send_message` to the same `reviewer` subagent<!-- endif --> and close the gate once only rejected items or unactioned `P2`s remain.
+- **Stop-Time Goal Audit**: Separate from code review, a Stop hook automatically audits file-editing turns against the user's original requirements, verification evidence, and review-gate compliance (worker self-review + external reviewer) once no `update_steps` remain pending/in-progress.
 
 ### 4. Delivery & Commit Boundary
 Decouple parallel execution from commit boundaries—never block independent subagent dispatch waiting on intermediate commits, while still keeping commits cleanly grouped by logical unit or file lease (committed as self-contained units verify or split cleanly by file lease at delivery).

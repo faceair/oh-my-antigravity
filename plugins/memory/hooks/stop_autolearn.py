@@ -5,13 +5,23 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import get_memory_root, record_session, resolve_project_dir
+from common import atomic_write_json, get_memory_root, is_user_session, record_session, resolve_project_dir
 
 IGNORED_TOOLS = {"update_focus", "update_steps"}
+FILE_EDIT_TOOLS = {
+    "edit_file",
+    "write_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+    "write_to_file",
+}
+EVAL_EDIT_RE = re.compile(r"\b(?:editMany|write|lsp\.rename)\s*\(")
+READONLY_BRIEF_RE = re.compile(r"\bread[- ]?only\b|只读", re.IGNORECASE)
 NUDGE_MARKER = "Automated capture turn"
 
 NUDGE_REASON = (
@@ -41,11 +51,33 @@ def _parse_steps(raw_args: object) -> list[dict] | None:
     return [s for s in steps if isinstance(s, dict)]
 
 
-def _count_turn_tool_calls(transcript_path: str) -> tuple[int, bool, int, bool, bool]:
-    """Return (substantive_tool_call_count, already_captured, last_user_step, already_nudged, has_unfinished_steps)."""
+def _is_file_edit_call(tc: dict) -> bool:
+    name = str(tc.get("name") or tc.get("tool_name") or "").lower()
+    if name in FILE_EDIT_TOOLS:
+        return True
+    raw_args = tc.get("arguments") or tc.get("args")
+    if isinstance(raw_args, str):
+        try:
+            raw_args = json.loads(raw_args)
+        except Exception:
+            raw_args = {}
+    if not isinstance(raw_args, dict):
+        return False
+    if name == "run_command":
+        cmd = str(raw_args.get("CommandLine") or "")
+        return "agy-eval" in cmd and bool(EVAL_EDIT_RE.search(cmd))
+    if name == "invoke_subagent":
+        tname = str(raw_args.get("TypeName") or "").lower()
+        if tname in ("worker", "self"):
+            return not bool(READONLY_BRIEF_RE.search(str(raw_args.get("Prompt") or "")))
+    return False
+
+
+def _count_turn_tool_calls(transcript_path: str) -> tuple[int, bool, int, bool, bool, bool]:
+    """Return (substantive_tool_call_count, already_captured, last_user_step, already_nudged, has_unfinished_steps, edited_files)."""
     path = Path(transcript_path)
     if not path.is_file():
-        return 0, False, -1, False, False
+        return 0, False, -1, False, False, False
 
     rows_by_step: dict[int, dict] = {}
     try:
@@ -62,7 +94,7 @@ def _count_turn_tool_calls(transcript_path: str) -> tuple[int, bool, int, bool, 
                 if isinstance(step, int):
                     rows_by_step[step] = obj
     except OSError:
-        return 0, False, -1, False, False
+        return 0, False, -1, False, False, False
 
     last_user_step = -1
     for step, obj in rows_by_step.items():
@@ -72,6 +104,7 @@ def _count_turn_tool_calls(transcript_path: str) -> tuple[int, bool, int, bool, 
     count = 0
     already_captured = False
     already_nudged = False
+    edited_files = False
     latest_steps: list[dict] | None = None
     for step in sorted(rows_by_step):
         if step <= last_user_step:
@@ -99,6 +132,8 @@ def _count_turn_tool_calls(transcript_path: str) -> tuple[int, bool, int, bool, 
                     latest_steps = parsed
             if "learn" in name or "manage_skill" in name:
                 already_captured = True
+            if _is_file_edit_call(tc):
+                edited_files = True
             if name in IGNORED_TOOLS:
                 continue
             count += 1
@@ -106,7 +141,7 @@ def _count_turn_tool_calls(transcript_path: str) -> tuple[int, bool, int, bool, 
     has_unfinished_steps = bool(
         latest_steps and any(s.get("status") in ("in_progress", "pending") for s in latest_steps)
     )
-    return count, already_captured, last_user_step, already_nudged, has_unfinished_steps
+    return count, already_captured, last_user_step, already_nudged, has_unfinished_steps, edited_files
 
 
 def _nudged_state_path(memory_root: Path) -> Path:
@@ -141,8 +176,7 @@ def _mark_nudged(memory_root: Path, conversation_id: str | None, last_user_step:
         if len(data) > 200:
             for k in list(data.keys())[:-200]:
                 data.pop(k, None)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        atomic_write_json(p, data)
     except Exception:
         pass
 
@@ -164,8 +198,12 @@ def main() -> None:
         print("{}")
         return
 
-    count, already_captured, last_user_step, already_nudged, has_unfinished_steps = _count_turn_tool_calls(
-        transcript_path.strip()
+    if not is_user_session(transcript_path.strip(), payload.get("lastUserInput")):
+        print("{}")
+        return
+
+    count, already_captured, last_user_step, already_nudged, has_unfinished_steps, edited_files = (
+        _count_turn_tool_calls(transcript_path.strip())
     )
     if last_user_step < 0:
         print("{}")
@@ -188,11 +226,11 @@ def main() -> None:
             print("{}")
             return
     else:
-        # When the sibling workflow plugin's stop_goal_audit handles capture silently,
-        # skip the noisy Main-agent "Automated capture turn" continuation nudge.
+        # On file-editing turns, sibling workflow/stop_goal_audit handles capture silently;
+        # still run Auto-Learn on non-editing substantive turns (research, debugging, ops).
         workflow_auditor = Path(__file__).resolve().parent.parent.parent / "workflow" / "hooks" / "stop_goal_audit.py"
         audit_enabled = os.environ.get("WORKFLOW_GOAL_AUDIT", "true").strip().lower() not in ("0", "false", "no", "off")
-        if workflow_auditor.is_file() and audit_enabled:
+        if edited_files and workflow_auditor.is_file() and audit_enabled:
             print("{}")
             return
 
@@ -204,7 +242,7 @@ def main() -> None:
         print("{}")
         return
 
-    if payload.get("fullyIdle") is False:
+    if payload.get("fullyIdle") is not True:
         print("{}")
         return
 

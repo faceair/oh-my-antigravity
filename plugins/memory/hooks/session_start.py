@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import get_memory_root, is_user_session, record_session, resolve_project_dir
+from common import atomic_write_json, get_memory_root, is_user_session, record_session, resolve_project_dir
 
 TOTAL_CHAR_BUDGET = 18000  # ~5,000 tokens
 MEMORY_MD_FALLBACK_CAP = 8000
@@ -83,8 +83,7 @@ def _mark_injected(memory_root: Path, conversation_id: str | None, epoch: int) -
             data.append(key)
         if len(data) > 500:
             data = data[-500:]
-        state_file.parent.mkdir(parents=True, exist_ok=True)
-        state_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        atomic_write_json(state_file, data)
     except Exception:
         pass
 
@@ -239,8 +238,8 @@ def main() -> None:
         header_lines.append(f"- Full `learned.md`: `{learned_path}`")
     header_lines.extend([
         "Rules:",
-        "- Memory is heuristic/process context; verify against current repo state, runtime output, and user instructions when they conflict.",
-        "- Save durable project/global facts (`learn`) or repeatable playbooks (`manage_skill`, default `scope='project'` to `.agents/skills/`, `scope='global'` only for cross-project skills; prefer updating existing) sparingly via `memory_store`.",
+        "- Memory is heuristic context; verify against current repo state, runtime output, and user instructions when they conflict.",
+        "- Persist durable facts (`learn`) or repeatable playbooks (`manage_skill`, `scope='project'` by default) sparingly via `memory_store`.",
     ])
 
     sections = ["\n".join(header_lines)]

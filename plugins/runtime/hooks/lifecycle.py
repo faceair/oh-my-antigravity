@@ -42,63 +42,45 @@ def _feature_flags() -> tuple[bool, bool]:
     return browser_enabled, computer_enabled
 
 
+_INLINE_COND_RE = re.compile(
+    r"<!--\s*if:([A-Za-z0-9_]+)\s*-->((?:(?!<!--\s*if:|<!--\s*endif\s*-->)[\s\S])*?)<!--\s*endif\s*-->"
+)
+_BLOCK_COND_RE = re.compile(
+    r"(?m)^<!--\s*if:([A-Za-z0-9_]+)\s*-->\n((?:(?!<!--\s*if:|<!--\s*endif\s*-->)[\s\S])*?)^<!--\s*endif\s*-->\n?"
+)
+
+
+def _render_conditionals(text: str, flags: dict[str, bool]) -> str:
+    while True:
+        new_text, count = _BLOCK_COND_RE.subn(
+            lambda m: m.group(2) if flags.get(m.group(1), False) else "",
+            text,
+        )
+        if count == 0:
+            new_text, count = _INLINE_COND_RE.subn(
+                lambda m: m.group(2) if flags.get(m.group(1), False) else "",
+                text,
+            )
+        if count == 0:
+            break
+        text = new_text
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
 def _adapt_rules_text(text: str, *, is_windows: bool, browser_enabled: bool, computer_enabled: bool) -> str:
-    if is_windows:
-        text = text.replace(
-            "`agy-eval [-t sec] [--reset] <<'EOF' ... EOF`",
-            "`@' ... '@ | agy-eval [-t sec] [--reset]`",
-        )
-
-    if browser_enabled and computer_enabled:
-        return text
-
-    if not browser_enabled and not computer_enabled:
-        text = text.replace(
-            "- Variables, imports, `browser` tabs, and `computer` handles persist across turns.",
-            "- Variables and imports persist across turns.",
-        )
-        text = text.replace(
-            "`agy-eval status | close [--all] | install-relay`",
-            "`agy-eval status | close [--all]`",
-        )
-        text = text.replace(
-            "- `await fetchPage(\"https://...\")` — extract clean Markdown via an ephemeral tab in the user's real logged-in Chrome (auto-closes; falls back to `fetch()`; use native `fetch()` for JSON APIs).",
-            "- `await fetchPage(\"https://...\")` — fetch and extract clean Markdown from a web page (use native `fetch()` for JSON APIs).",
-        )
-        text = text.replace("\n- Domain globals: `browser`, `computer`.", "")
-        text = text.replace("**Shell, Remote, Web & UI Globals**", "**Shell, Remote & Web Helpers**")
-        cut = text.find("\n## 2. ")
-        if cut != -1:
-            text = text[:cut].rstrip()
-        return text
-
-    if not browser_enabled:
-        text = text.replace(
-            "- Variables, imports, `browser` tabs, and `computer` handles persist across turns.",
-            "- Variables, imports, and `computer` handles persist across turns.",
-        )
-        text = text.replace(
-            "`agy-eval status | close [--all] | install-relay`",
-            "`agy-eval status | close [--all]`",
-        )
-        text = text.replace(
-            "- `await fetchPage(\"https://...\")` — extract clean Markdown via an ephemeral tab in the user's real logged-in Chrome (auto-closes; falls back to `fetch()`; use native `fetch()` for JSON APIs).",
-            "- `await fetchPage(\"https://...\")` — fetch and extract clean Markdown from a web page (use native `fetch()` for JSON APIs).",
-        )
-        text = text.replace("- Domain globals: `browser`, `computer`.", "- Domain global: `computer`.")
-        text = text.replace("## 2. Real Chrome (`browser`) & Native Desktop (`computer`)", "## 2. Native Desktop (`computer`)")
-        text = re.sub(r"\n- \*\*`browser`[^\n]*", "", text)
-        return text
-
-    # computer disabled, browser enabled
-    text = text.replace(
-        "- Variables, imports, `browser` tabs, and `computer` handles persist across turns.",
-        "- Variables, imports, and `browser` tabs persist across turns.",
-    )
-    text = text.replace("- Domain globals: `browser`, `computer`.", "- Domain global: `browser`.")
-    text = text.replace("## 2. Real Chrome (`browser`) & Native Desktop (`computer`)", "## 2. Real Chrome (`browser`)")
-    text = re.sub(r"\n- \*\*`computer`[\s\S]*?(?=\n\n## 3\. |\Z)", "", text)
-    return text
+    flags = {
+        "windows": is_windows,
+        "posix": not is_windows,
+        "browser": browser_enabled,
+        "no_browser": not browser_enabled,
+        "computer": computer_enabled,
+        "both_ui": browser_enabled and computer_enabled,
+        "browser_only": browser_enabled and not computer_enabled,
+        "computer_only": computer_enabled and not browser_enabled,
+        "any_ui": browser_enabled or computer_enabled,
+        "no_ui": not browser_enabled and not computer_enabled,
+    }
+    return _render_conditionals(text, flags)
 
 
 def _state_dir() -> Path:

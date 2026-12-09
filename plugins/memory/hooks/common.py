@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 
 def get_memory_root() -> Path:
@@ -125,6 +127,25 @@ def resolve_project_dir(
 
     name = _derive_short_name(canonical, projects_dir)
     return canonical, projects_dir / name
+
+
+def atomic_write_json(path: Path, data: Any) -> None:
+    """Atomically write JSON to path; fail silently on I/O errors."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+            os.replace(tmp_name, path)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+    except Exception:
+        pass
 
 
 def record_session(

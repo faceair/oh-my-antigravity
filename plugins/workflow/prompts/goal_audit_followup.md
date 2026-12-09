@@ -1,5 +1,6 @@
 Continue the audit (Round {{roundNum}}/{{maxRounds}}) against the open gaps and original user goals.
 
+{{reviewActivitySection}}
 ## New Activity Since Step {{sinceStep}}
 {{deltaCalls}}
 

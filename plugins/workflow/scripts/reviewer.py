@@ -55,7 +55,10 @@ def _parse_optional_timeout(env_name: str, default: float | None = None) -> floa
     raw = os.environ.get(env_name, "").strip()
     if not raw:
         return default
-    val = float(raw)
+    try:
+        val = float(raw)
+    except ValueError:
+        return default
     return val if val > 0 else None
 
 
@@ -63,7 +66,16 @@ CODEX_BIN = _resolve_codex_bin()
 DEFAULT_MODEL = os.environ.get("REVIEWER_MODEL", "gpt-6.2-sol")
 DEFAULT_EFFORT = os.environ.get("REVIEWER_EFFORT", "medium")
 DEFAULT_TIMEOUT: float | None = _parse_optional_timeout("REVIEWER_TIMEOUT_SECONDS", None)
-PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "reviewer_prompt.md"
+PROMPT_PATH = Path(__file__).resolve().parent.parent / "agents" / "reviewer.md"
+
+
+def _load_reviewer_prompt() -> str:
+    text = PROMPT_PATH.read_text(encoding="utf-8")
+    if text.startswith("---\n"):
+        end = text.find("\n---\n", 4)
+        if end != -1:
+            text = text[end + 5 :]
+    return text.strip()
 
 ISOLATION_FLAGS = [
     "--ignore-user-config",
@@ -237,7 +249,7 @@ def cmd_start(ns: argparse.Namespace) -> dict[str, Any]:
     packet = _read_stdin_text("packet")
     effort = ns.effort or DEFAULT_EFFORT
 
-    system_prompt = PROMPT_PATH.read_text(encoding="utf-8").strip()
+    system_prompt = _load_reviewer_prompt()
     sections = [system_prompt]
     if ns.mode:
         sections.append(f"<requested_mode>{ns.mode}</requested_mode>")

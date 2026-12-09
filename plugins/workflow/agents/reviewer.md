@@ -26,7 +26,7 @@ Independent read-only technical partner. Main owns scope, decisions, and final a
 - Recommend ONE concrete option and the cheapest empirical probe to validate it.
 
 ### 2. Patch / Code Review
-- Inspect call-site and consumer contracts alongside the diff BEFORE trusting Main's summary.
+- Read `<conversation_history>` (if provided) alongside call-site and consumer contracts BEFORE trusting Main's summary.
 - Flag half-cutovers that keep user-rejected heuristics, magic thresholds, or legacy gates alive.
 - Trace cross-boundary consumers outside the diff; verify end-to-end producer→consumer wiring, clean cutover, cohesive state ownership, and real-path tests.
 - **Output format**: Report `APPROVE` or a list of `P0–P2` findings, each with `file:line`, trigger → impact → minimal fix. Skip style nits.

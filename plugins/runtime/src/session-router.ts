@@ -7,7 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createBrowserPrelude, type BrowserPreludeController } from "./browser";
 import { createComputerPrelude, type ComputerPreludeController } from "./computer";
-import { isRecord, type RuntimeSessionContext, type ToolResult } from "./contracts";
+import { isRecord, ToolError, type RuntimeSessionContext, type ToolResult } from "./contracts";
 import { EvalService, type EvalExecuteParams } from "./eval";
 import { LspManager } from "./lsp/manager";
 import { createLspPrelude } from "./lsp/prelude";
@@ -29,6 +29,25 @@ export interface RouterOptions {
 	sessionIdleTtlMs?: number;
 	reapIntervalMs?: number;
 	lspManager?: LspManager;
+	browserEnabled?: boolean;
+	computerEnabled?: boolean;
+}
+
+function isTruthyEnv(name: string): boolean {
+	const raw = process.env[name]?.trim().toLowerCase();
+	return raw === "1" || raw === "true" || raw === "yes";
+}
+
+function resolveFeatureFlags(
+	pluginRoot: string,
+	options: Pick<RouterOptions, "browserEnabled" | "computerEnabled">,
+): { browserEnabled: boolean; computerEnabled: boolean } {
+	const cfg = readJsonFile(path.join(pluginRoot, "runtime.json"));
+	const cfgBrowser = typeof cfg?.browser === "boolean" ? cfg.browser : true;
+	const cfgComputer = typeof cfg?.computer === "boolean" ? cfg.computer : true;
+	const browserEnabled = isTruthyEnv("OMP_RUNTIME_DISABLE_BROWSER") ? false : (options.browserEnabled ?? cfgBrowser);
+	const computerEnabled = isTruthyEnv("OMP_RUNTIME_DISABLE_COMPUTER") ? false : (options.computerEnabled ?? cfgComputer);
+	return { browserEnabled, computerEnabled };
 }
 
 function sanitizeSessionFileKey(sessionId: string): string {
@@ -60,9 +79,11 @@ export async function confirmDesktopControl(
 export class RuntimeSessionRouter {
 	readonly stateDir: string;
 	readonly pluginRoot: string;
+	readonly browserEnabled: boolean;
+	readonly computerEnabled: boolean;
 	readonly evalService: EvalService;
-	readonly computerPrelude: ComputerPreludeController;
-	readonly browserPrelude: BrowserPreludeController;
+	readonly computerPrelude: ComputerPreludeController | null;
+	readonly browserPrelude: BrowserPreludeController | null;
 	readonly lspManager: LspManager;
 	readonly #sessions = new Map<string, SessionSnapshot>();
 	readonly #activeSessionIds = new Set<string>();
@@ -83,12 +104,18 @@ export class RuntimeSessionRouter {
 		this.#sessionIdleTtlMs = options.sessionIdleTtlMs ?? DEFAULT_SESSION_IDLE_TTL_MS;
 		fs.mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
 
-		this.computerPrelude = createComputerPrelude();
-		this.browserPrelude = createBrowserPrelude({ stateDir: this.stateDir });
+		const flags = resolveFeatureFlags(this.pluginRoot, options);
+		this.browserEnabled = flags.browserEnabled;
+		this.computerEnabled = flags.computerEnabled;
+		this.computerPrelude = this.computerEnabled ? createComputerPrelude() : null;
+		this.browserPrelude = this.browserEnabled ? createBrowserPrelude({ stateDir: this.stateDir }) : null;
 		this.lspManager = options.lspManager ?? new LspManager({ stateDir: this.stateDir, idleTimeoutMs: this.#sessionIdleTtlMs });
-		this.evalService = new EvalService({
-			preludes: [this.browserPrelude, this.computerPrelude, createLspPrelude(this.lspManager)],
-		});
+		const preludes = [
+			...(this.browserPrelude ? [this.browserPrelude] : []),
+			...(this.computerPrelude ? [this.computerPrelude] : []),
+			createLspPrelude(this.lspManager),
+		];
+		this.evalService = new EvalService({ preludes });
 
 		const intervalMs = options.reapIntervalMs ?? DEFAULT_REAP_INTERVAL_MS;
 		if (intervalMs > 0 && this.#sessionIdleTtlMs > 0) {
@@ -147,7 +174,7 @@ export class RuntimeSessionRouter {
 			const inFlight = this.#turnInFlight.get(sessionId) ?? (diskSnap?.turnInFlight === true);
 			if (inFlight) {
 				this.#turnInFlight.set(sessionId, true);
-				this.computerPrelude.onTurnStart?.(sessionId, { beginTurn: true });
+				this.computerPrelude?.onTurnStart?.(sessionId, { beginTurn: true });
 			}
 		}
 
@@ -189,7 +216,9 @@ export class RuntimeSessionRouter {
 			else this.#inFlightEvalCount.set(ctx.sessionId, next);
 			this.#lastActivity.set(ctx.sessionId, Date.now());
 		}
-		const used = detectUsedPreludes(params.code);
+		const used = detectUsedPreludes(params.code).filter(
+			name => (name === "browser" && this.browserEnabled) || (name === "computer" && this.computerEnabled),
+		);
 		if (used.length > 0) {
 			let seen = this.#sentGuides.get(ctx.sessionId);
 			if (!seen) {
@@ -223,7 +252,7 @@ export class RuntimeSessionRouter {
 		const beginTurn = payload.beginTurn ?? !wasInFlight;
 		this.#turnInFlight.set(sessionId, true);
 		if (this.#activeSessionIds.has(sessionId) && beginTurn) {
-			this.computerPrelude.onTurnStart?.(sessionId, {
+			this.computerPrelude?.onTurnStart?.(sessionId, {
 				beginTurn,
 			});
 		}
@@ -235,8 +264,8 @@ export class RuntimeSessionRouter {
 		this.#lastActivity.set(id, Date.now());
 		if (!this.#activeSessionIds.has(id)) return;
 		await Promise.allSettled([
-			this.computerPrelude.onTurnEnd?.(id),
-			this.browserPrelude.onTurnEnd?.(id),
+			this.computerPrelude?.onTurnEnd?.(id),
+			this.browserPrelude?.onTurnEnd?.(id),
 		]);
 	}
 
@@ -270,8 +299,8 @@ export class RuntimeSessionRouter {
 	async getStatus(sessionId?: string): Promise<Record<string, unknown>> {
 		const ctx = this.resolveSessionContext({ sessionId });
 		const [browser, computer] = await Promise.all([
-			this.browserPrelude.getBrowserStatus(ctx.sessionId),
-			this.computerPrelude.getComputerStatus(ctx.sessionId),
+			this.browserPrelude ? this.browserPrelude.getBrowserStatus(ctx.sessionId) : Promise.resolve({ enabled: false }),
+			this.computerPrelude ? this.computerPrelude.getComputerStatus(ctx.sessionId) : Promise.resolve({ enabled: false }),
 		]);
 		return {
 			sessionId: ctx.sessionId,
@@ -279,6 +308,7 @@ export class RuntimeSessionRouter {
 			modelName: ctx.modelName,
 			stateDir: this.stateDir,
 			runtime: { engine: "bun", version: Bun.version },
+			features: { browser: this.browserEnabled, computer: this.computerEnabled },
 			lsp: { activeServers: this.lspManager.activeServerCount() },
 			browser,
 			computer,
@@ -286,6 +316,11 @@ export class RuntimeSessionRouter {
 	}
 
 	async installBrowserRelay(): Promise<unknown> {
+		if (!this.browserPrelude) {
+			throw new ToolError(
+				"Browser Relay is disabled in this runtime installation (re-run install without --no-browser / -NoBrowser to enable).",
+			);
+		}
 		return await this.browserPrelude.installBrowserRelay({
 			stateDir: this.stateDir,
 			pluginRoot: this.pluginRoot,

@@ -15,6 +15,9 @@ WITH_AUTOMATIONS=0
 FORCE_AUTOMATIONS=0
 SKIP_RUNTIME=0
 WITH_BROWSER_RELAY=0
+DISABLE_BROWSER=0
+DISABLE_COMPUTER=0
+REVIEWER_MODE="auto"
 
 usage() {
   cat <<EOF
@@ -26,6 +29,10 @@ Install the oh-my-antigravity plugins (workflow, memory, and runtime) into:
 Options:
   --with-browser-relay  Also stage the unpacked Chrome Relay extension and register its
                         Native Messaging host (~/.gemini/omp-runtime/browser-relay/)
+  --no-browser          Disable Chrome Relay browser automation in the runtime plugin
+  --no-computer         Disable native desktop computer use in the runtime plugin (skips Rust/Cargo build)
+  --reviewer <mode>     Reviewer backend: auto (default; Codex CLI if installed, else built-in
+                        reviewer subagent), codex, or builtin
   --skip-runtime        Skip building and installing the runtime plugin
   --with-automations    Also install scheduled automation templates (memory-consolidate,
                         skills-maintain) into $SIDECARS_DIR
@@ -40,6 +47,18 @@ while [[ $# -gt 0 ]]; do
     --with-browser-relay)
       WITH_BROWSER_RELAY=1
       shift
+      ;;
+    --no-browser)
+      DISABLE_BROWSER=1
+      shift
+      ;;
+    --no-computer)
+      DISABLE_COMPUTER=1
+      shift
+      ;;
+    --reviewer)
+      REVIEWER_MODE="$2"
+      shift 2
       ;;
     --skip-runtime|--skip-omp-runtime)
       SKIP_RUNTIME=1
@@ -69,6 +88,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "$REVIEWER_MODE" != "auto" && "$REVIEWER_MODE" != "codex" && "$REVIEWER_MODE" != "builtin" ]]; then
+  echo "Error: --reviewer must be one of: auto, codex, builtin (got: $REVIEWER_MODE)." >&2
+  exit 1
+fi
+
+if [[ "$WITH_BROWSER_RELAY" -eq 1 && "$DISABLE_BROWSER" -eq 1 ]]; then
+  echo "Error: --with-browser-relay and --no-browser cannot be used together." >&2
+  exit 1
+fi
+
 if [[ -z "$PYTHON3_BIN" ]]; then
   echo "Error: python3 not found in PATH." >&2
   exit 1
@@ -86,28 +115,51 @@ done
 
 mkdir -p "$HOME/.local/bin"
 ln -sf "$PLUGINS_DIR/workflow/scripts/reviewer.py" "$HOME/.local/bin/agy-reviewer"
+cat > "$PLUGINS_DIR/workflow/workflow.json" <<EOF
+{
+  "reviewer": "$REVIEWER_MODE"
+}
+EOF
 
 RUNTIME_INSTALLED=0
+BROWSER_ENABLED=1
+COMPUTER_ENABLED=1
+if [[ "$DISABLE_BROWSER" -eq 1 ]]; then
+  BROWSER_ENABLED=0
+fi
+if [[ "$DISABLE_COMPUTER" -eq 1 ]]; then
+  COMPUTER_ENABLED=0
+fi
+
 if [[ "$SKIP_RUNTIME" -eq 1 ]]; then
   echo "Skipping runtime (--skip-runtime)."
-elif [[ -z "$BUN_BIN" || -z "$CARGO_BIN" ]]; then
-  echo "Warning: skipping runtime build because bun (${BUN_BIN:-missing}) or cargo (${CARGO_BIN:-missing}) was not found." >&2
+elif [[ -z "$BUN_BIN" ]]; then
+  echo "Warning: skipping runtime install because bun was not found." >&2
 else
-  echo "Building runtime plugin (native desktop addon + Chrome Relay extension) ..."
+  if [[ "$COMPUTER_ENABLED" -eq 1 && -z "$CARGO_BIN" ]]; then
+    echo "Warning: cargo not found; installing runtime with computer use disabled (install Rust/Cargo and re-run to enable)." >&2
+    COMPUTER_ENABLED=0
+  fi
+
+  echo "Preparing runtime plugin (browser=$([[ "$BROWSER_ENABLED" -eq 1 ]] && echo on || echo off), computer=$([[ "$COMPUTER_ENABLED" -eq 1 ]] && echo on || echo off)) ..."
   OMP_SRC="$REPO_DIR/plugins/runtime"
   (
     cd "$OMP_SRC"
     "$BUN_BIN" install --offline >/dev/null 2>&1 || "$BUN_BIN" install
-    "$CARGO_BIN" build --release --offline --manifest-path native/Cargo.toml >/dev/null 2>&1 || \
-      "$CARGO_BIN" build --release --manifest-path native/Cargo.toml
+    if [[ "$COMPUTER_ENABLED" -eq 1 ]]; then
+      "$CARGO_BIN" build --release --offline --manifest-path native/Cargo.toml >/dev/null 2>&1 || \
+        "$CARGO_BIN" build --release --manifest-path native/Cargo.toml
 
-    case "$(uname -s)" in
-      Darwin) NATIVE_LIB="native/target/release/libomp_desktop_natives.dylib" ;;
-      Linux)  NATIVE_LIB="native/target/release/libomp_desktop_natives.so" ;;
-      *)      NATIVE_LIB="native/target/release/omp_desktop_natives.dll" ;;
-    esac
-    cp -f "$NATIVE_LIB" "native/omp_desktop_natives.node"
-    "$BUN_BIN" scripts/build-relay-extension.ts
+      case "$(uname -s)" in
+        Darwin) NATIVE_LIB="native/target/release/libomp_desktop_natives.dylib" ;;
+        Linux)  NATIVE_LIB="native/target/release/libomp_desktop_natives.so" ;;
+        *)      NATIVE_LIB="native/target/release/omp_desktop_natives.dll" ;;
+      esac
+      cp -f "$NATIVE_LIB" "native/omp_desktop_natives.node"
+    fi
+    if [[ "$BROWSER_ENABLED" -eq 1 ]]; then
+      "$BUN_BIN" scripts/build-relay-extension.ts
+    fi
   )
 
   # Remove legacy omp-runtime plugin directory if present so Antigravity does not load duplicate MCP servers.
@@ -130,6 +182,17 @@ else
     --exclude='native/build.rs' \
     --exclude='browser-relay-extension/src' \
     "$OMP_SRC/" "$PLUGINS_DIR/runtime/"
+
+  if [[ "$COMPUTER_ENABLED" -eq 0 ]]; then
+    rm -f "$PLUGINS_DIR/runtime/native/omp_desktop_natives.node"
+  fi
+
+  cat > "$PLUGINS_DIR/runtime/runtime.json" <<EOF
+{
+  "browser": $([[ "$BROWSER_ENABLED" -eq 1 ]] && echo true || echo false),
+  "computer": $([[ "$COMPUTER_ENABLED" -eq 1 ]] && echo true || echo false)
+}
+EOF
 
   cp -f "$REPO_DIR/THIRD-PARTY-NOTICES.md" "$PLUGINS_DIR/runtime/THIRD-PARTY-NOTICES.md"
   find "$PLUGINS_DIR/runtime" -name '*.py' -exec chmod +x {} +
@@ -198,7 +261,7 @@ echo ""
 echo "Notes:"
 echo "  - Plugins load automatically in Antigravity on the next turn."
 echo "  - To customize the Codex reviewer model/effort/binary, export REVIEWER_MODEL / REVIEWER_EFFORT / CODEX_BIN."
-if [[ "$RUNTIME_INSTALLED" -eq 1 && "$WITH_BROWSER_RELAY" -eq 0 ]]; then
+if [[ "$RUNTIME_INSTALLED" -eq 1 && "$BROWSER_ENABLED" -eq 1 && "$WITH_BROWSER_RELAY" -eq 0 ]]; then
   echo "  - To set up the Chrome Relay extension for real-Chrome browser automation, run:"
   echo "      ./install.sh --with-browser-relay"
 fi

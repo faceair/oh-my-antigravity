@@ -124,6 +124,9 @@ cd oh-my-antigravity
 # Install all 3 plugins (workflow, memory, runtime)
 ./install.sh
 
+# Optional: disable Chrome Relay browser use or native desktop computer use independently
+./install.sh --no-browser --no-computer
+
 # Optional: also set up Chrome Relay + daily/weekly maintenance automations
 ./install.sh --with-browser-relay --with-automations --tz Asia/Shanghai
 ```
@@ -136,14 +139,19 @@ cd oh-my-antigravity
 # Install all 3 plugins (workflow, memory, runtime)
 .\install.ps1
 
+# Optional: disable Chrome Relay browser use or native desktop computer use independently
+.\install.ps1 -NoBrowser -NoComputer
+
 # Optional: also set up Chrome Relay + daily/weekly maintenance automations
 .\install.ps1 -WithBrowserRelay -WithAutomations -Tz Asia/Shanghai
 ```
 
-> **Requirements:**
+> **Requirements & Compatibility:**
 > - **Python 3.9+** — stdlib only; enough for `workflow` + `memory` (pass `--skip-runtime` / `-SkipRuntime` to skip `runtime`).
-> - **[Bun](https://bun.sh) + [Rust](https://rustup.rs)** — required to build `runtime` (`agy-eval`, Chrome Relay, and the macOS/Linux/Windows native desktop addon).
-> - **[Codex CLI](https://github.com/openai/codex)** *(optional, user-configured)* — required if you want `agy-reviewer` cross-model reviews (`npm i -g @openai/codex && codex login`).
+> - **[Bun](https://bun.sh)** — required for `runtime` (`agy-eval`, hashline `readMany`/`editMany`, `lsp`, `rg`, `sh`/`ssh`, `fetchPage`).
+> - **[Rust](https://rustup.rs)** *(optional)* — only needed to build the native desktop `computer` addon. If `cargo` is missing (or `--no-computer` / `-NoComputer` is passed), `runtime` still installs normally with `computer` disabled.
+> - **Chrome Relay & Plugin Coexistence** — Chrome Relay is **not** registered unless you pass `--with-browser-relay` / `-WithBrowserRelay` (and `--no-browser` / `-NoBrowser` disables `browser` completely so it won't overlap with existing browser tools). If you use overlapping file-batching plugins like `agy-fast`, disable one of them to avoid conflicting rules.
+> - **[Codex CLI](https://github.com/openai/codex)** *(optional)* — enables cross-model reviews via `agy-reviewer` (`npm i -g @openai/codex && codex login`; auto-detects `PATH`, npm global, and Windows Codex Desktop). If Codex CLI is not installed, `workflow` automatically falls back to the built-in read-only `reviewer` subagent (override anytime with `--reviewer auto|codex|builtin` / `-Reviewer auto|codex|builtin`).
 
 Verify `runtime` readiness:
 ```bash

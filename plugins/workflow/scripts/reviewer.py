@@ -36,6 +36,8 @@ def _resolve_codex_bin() -> str:
     appdata = os.environ.get("APPDATA")
     if appdata:
         candidates.insert(0, Path(appdata) / "npm" / "codex.cmd")
+    if os.name == "nt":
+        candidates.append(Path.home() / ".codex" / "plugins" / ".plugin-appserver" / "codex.exe")
     for cand in candidates:
         if cand.is_file():
             return str(cand)
@@ -316,7 +318,8 @@ def _read_stdin_text(label: str) -> str:
         text = sys.stdin.read().strip()
         if text:
             return text
-    raise ValueError(f"{label} is required on stdin (e.g. agy-reviewer <<'EOF' ... EOF).")
+    hint = "@' ... '@ | agy-reviewer" if os.name == "nt" else "agy-reviewer <<'EOF' ... EOF"
+    raise ValueError(f"{label} is required on stdin (e.g. {hint}).")
 
 
 def cmd_start(ns: argparse.Namespace) -> dict[str, Any]:

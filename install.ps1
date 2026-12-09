@@ -17,6 +17,9 @@
 [CmdletBinding()]
 param(
     [switch]$WithBrowserRelay,
+    [switch]$NoBrowser,
+    [switch]$NoComputer,
+    [ValidateSet("auto", "codex", "builtin")][string]$Reviewer = "auto",
     [switch]$SkipRuntime,
     [switch]$WithAutomations,
     [switch]$ForceAutomations,
@@ -44,6 +47,10 @@ Install the oh-my-antigravity plugins (workflow, memory, and runtime) into:
 Options:
   -WithBrowserRelay   Also stage the unpacked Chrome Relay extension and register its
                       Native Messaging host (~/.gemini/omp-runtime/browser-relay/)
+  -NoBrowser          Disable Chrome Relay browser automation in the runtime plugin
+  -NoComputer         Disable native desktop computer use in the runtime plugin (skips Rust/Cargo build)
+  -Reviewer <mode>    Reviewer backend: auto (default; Codex CLI if installed, else built-in
+                      reviewer subagent), codex, or builtin
   -SkipRuntime        Skip building and installing the runtime plugin
   -WithAutomations    Also install scheduled automation templates (memory-consolidate,
                       skills-maintain) into $SidecarsDir
@@ -164,6 +171,11 @@ function Patch-HooksJson {
     Write-Utf8NoBom -Path $HooksPath -Content $updated
 }
 
+if ($WithBrowserRelay -and $NoBrowser) {
+    Write-Error "-WithBrowserRelay and -NoBrowser cannot be used together."
+    exit 1
+}
+
 $PythonExe = Find-Python
 if (-not $PythonExe) {
     Write-Error "Python 3.9+ not found in PATH. Install Python from https://www.python.org/downloads/ (or set `$env:PYTHON3_BIN) and retry."
@@ -204,21 +216,35 @@ Write-Utf8NoBom `
     -Path (Join-Path $PluginsDir "memory\mcp_config.json") `
     -Content (($MemoryMcpConfig | ConvertTo-Json -Depth 5) + "`n")
 
-# Create agy-reviewer.cmd wrapper in %USERPROFILE%\.local\bin
+# Create agy-reviewer.cmd wrapper in %USERPROFILE%\.local\bin and write workflow.json
 $ReviewerScript = Join-Path $PluginsDir "workflow\scripts\reviewer.py"
 Write-Utf8NoBom `
     -Path (Join-Path $LocalBinDir "agy-reviewer.cmd") `
-    -Content "@echo off`r`n`"$PythonExe`" `"$ReviewerScript`" %*`r`n"
+    -Content "@echo off`r`nsetlocal`r`nset PYTHONUTF8=1`r`n`"$PythonExe`" `"$ReviewerScript`" %*`r`n"
+$WorkflowConfig = [ordered]@{
+    reviewer = $Reviewer
+}
+Write-Utf8NoBom `
+    -Path (Join-Path $PluginsDir "workflow\workflow.json") `
+    -Content (($WorkflowConfig | ConvertTo-Json -Depth 3) + "`n")
 
 $RuntimeInstalled = $false
+$BrowserEnabled = -not $NoBrowser
+$ComputerEnabled = -not $NoComputer
+
 if ($SkipRuntime) {
     Write-Host "Skipping runtime (-SkipRuntime)."
-} elseif (-not $BunBin -or -not $CargoBin) {
-    $bunDesc = if ($BunBin) { $BunBin } else { "missing" }
-    $cargoDesc = if ($CargoBin) { $CargoBin } else { "missing" }
-    Write-Warning "Skipping runtime build because bun ($bunDesc) or cargo ($cargoDesc) was not found."
+} elseif (-not $BunBin) {
+    Write-Warning "Skipping runtime install because bun was not found."
 } else {
-    Write-Host "Building runtime plugin (native desktop addon + Chrome Relay extension) ..."
+    if ($ComputerEnabled -and (-not $CargoBin)) {
+        Write-Warning "cargo not found; installing runtime with computer use disabled (install Rust/Cargo and re-run to enable)."
+        $ComputerEnabled = $false
+    }
+
+    $browserLabel = if ($BrowserEnabled) { "on" } else { "off" }
+    $computerLabel = if ($ComputerEnabled) { "on" } else { "off" }
+    Write-Host "Preparing runtime plugin (browser=$browserLabel, computer=$computerLabel) ..."
     $OmpSrc = Join-Path $RepoDir "plugins\runtime"
     Push-Location $OmpSrc
     try {
@@ -227,18 +253,22 @@ if ($SkipRuntime) {
             & $BunBin install
             if ($LASTEXITCODE -ne 0) { throw "bun install failed" }
         }
-        & $CargoBin build --release --offline --manifest-path native/Cargo.toml *> $null
-        if ($LASTEXITCODE -ne 0) {
-            & $CargoBin build --release --manifest-path native/Cargo.toml
-            if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
+        if ($ComputerEnabled) {
+            & $CargoBin build --release --offline --manifest-path native/Cargo.toml *> $null
+            if ($LASTEXITCODE -ne 0) {
+                & $CargoBin build --release --manifest-path native/Cargo.toml
+                if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
+            }
+            $NativeDll = Join-Path $OmpSrc "native\target\release\omp_desktop_natives.dll"
+            if (-not (Test-Path $NativeDll)) {
+                throw "Expected native desktop addon at $NativeDll"
+            }
+            Copy-Item -Path $NativeDll -Destination (Join-Path $OmpSrc "native\omp_desktop_natives.node") -Force
         }
-        $NativeDll = Join-Path $OmpSrc "native\target\release\omp_desktop_natives.dll"
-        if (-not (Test-Path $NativeDll)) {
-            throw "Expected native desktop addon at $NativeDll"
+        if ($BrowserEnabled) {
+            & $BunBin scripts/build-relay-extension.ts
+            if ($LASTEXITCODE -ne 0) { throw "build-relay-extension.ts failed" }
         }
-        Copy-Item -Path $NativeDll -Destination (Join-Path $OmpSrc "native\omp_desktop_natives.node") -Force
-        & $BunBin scripts/build-relay-extension.ts
-        if ($LASTEXITCODE -ne 0) { throw "build-relay-extension.ts failed" }
     } finally {
         Pop-Location
     }
@@ -247,6 +277,23 @@ if ($SkipRuntime) {
     $LegacyRuntimeDir = Join-Path $PluginsDir "omp-runtime"
     if (Test-Path $LegacyRuntimeDir) {
         Remove-Item -Path $LegacyRuntimeDir -Recurse -Force
+    }
+
+    # Stop any running runtime daemon before mirroring so locked native DLLs can be replaced cleanly.
+    $StateDir = if ($env:OMP_RUNTIME_STATE_DIR) { $env:OMP_RUNTIME_STATE_DIR } else { Join-Path $HomeDir ".gemini\omp-runtime" }
+    $EndpointFile = Join-Path $StateDir "runtime.endpoint.json"
+    if (Test-Path $EndpointFile) {
+        try {
+            $ep = [System.IO.File]::ReadAllText($EndpointFile, $Utf8NoBom) | ConvertFrom-Json
+            if ($ep.PSObject.Properties["pid"] -and $ep.pid) {
+                $proc = Get-Process -Id ([int]$ep.pid) -ErrorAction SilentlyContinue
+                if ($proc -and $proc.ProcessName -match '^bun') {
+                    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                    Start-Sleep -Milliseconds 200
+                }
+            }
+        } catch {}
+        Remove-Item -Path $EndpointFile -Force -ErrorAction SilentlyContinue
     }
 
     $RuntimeDst = Join-Path $PluginsDir "runtime"
@@ -268,13 +315,28 @@ if ($SkipRuntime) {
             "build.rs"
         )
 
+    if (-not $ComputerEnabled) {
+        $InstalledAddon = Join-Path $RuntimeDst "native\omp_desktop_natives.node"
+        if (Test-Path $InstalledAddon) {
+            Remove-Item -Path $InstalledAddon -Force
+        }
+    }
+
+    $RuntimeConfig = [ordered]@{
+        browser  = $BrowserEnabled
+        computer = $ComputerEnabled
+    }
+    Write-Utf8NoBom `
+        -Path (Join-Path $RuntimeDst "runtime.json") `
+        -Content (($RuntimeConfig | ConvertTo-Json -Depth 3) + "`n")
+
     Copy-Item -Path (Join-Path $RepoDir "THIRD-PARTY-NOTICES.md") -Destination (Join-Path $RuntimeDst "THIRD-PARTY-NOTICES.md") -Force
     Patch-HooksJson -HooksPath (Join-Path $RuntimeDst "hooks.json") -PythonExe $PythonExe
 
     $EvalScript = Join-Path $RuntimeDst "scripts\eval_cli.py"
     Write-Utf8NoBom `
         -Path (Join-Path $LocalBinDir "agy-eval.cmd") `
-        -Content "@echo off`r`n`"$PythonExe`" `"$EvalScript`" %*`r`n"
+        -Content "@echo off`r`nsetlocal`r`nset PYTHONUTF8=1`r`n`"$PythonExe`" `"$EvalScript`" %*`r`n"
     $LegacyLspCmd = Join-Path $LocalBinDir "agy-lsp.cmd"
     if (Test-Path $LegacyLspCmd) { Remove-Item $LegacyLspCmd -Force }
 
@@ -365,7 +427,7 @@ if ($PathAdded) {
     Write-Host "  - Added $LocalBinDir to your User PATH. Restart your terminal / Antigravity to pick it up."
 }
 Write-Host "  - To customize the Codex reviewer model/effort/binary, set REVIEWER_MODEL / REVIEWER_EFFORT / CODEX_BIN."
-if ($RuntimeInstalled -and (-not $WithBrowserRelay)) {
+if ($RuntimeInstalled -and $BrowserEnabled -and (-not $WithBrowserRelay)) {
     Write-Host "  - To set up the Chrome Relay extension for real-Chrome browser automation, run:"
     Write-Host "      .\install.ps1 -WithBrowserRelay"
 }

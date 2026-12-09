@@ -123,6 +123,9 @@ cd oh-my-antigravity
 # 一键安装全部插件（workflow / memory / runtime）
 ./install.sh
 
+# 可选：按需分别禁用真实 Chrome（browser）或原生桌面控制（computer）
+./install.sh --no-browser --no-computer
+
 # 可选：同时部署真实 Chrome 扩展与每日/每周自动整理任务
 ./install.sh --with-browser-relay --with-automations --tz Asia/Shanghai
 ```
@@ -135,14 +138,19 @@ cd oh-my-antigravity
 # 一键安装全部插件（workflow / memory / runtime）
 .\install.ps1
 
+# 可选：按需分别禁用真实 Chrome（browser）或原生桌面控制（computer）
+.\install.ps1 -NoBrowser -NoComputer
+
 # 可选：同时部署真实 Chrome 扩展与每日/每周自动整理任务
 .\install.ps1 -WithBrowserRelay -WithAutomations -Tz Asia/Shanghai
 ```
 
-> **前置要求：**
+> **前置要求与共存说明：**
 > - **Python 3.9+** — 仅用标准库即可运行 `workflow` 与 `memory`（不装运行时可传 `--skip-runtime` / `-SkipRuntime`）。
-> - **[Bun](https://bun.sh) + [Rust](https://rustup.rs)** — 用于编译安装 `runtime`（`agy-eval`、Chrome Relay 与 macOS/Linux/Windows 原生桌面扩展）。
-> - **[Codex CLI](https://github.com/openai/codex)** *(可选，需用户自行配置)* — 如需使用 `agy-reviewer` 跨模型审查，需自行安装并完成登录（`npm i -g @openai/codex && codex login`）。
+> - **[Bun](https://bun.sh)** — 安装 `runtime` 的唯一必需依赖（提供 `agy-eval`、Hashline `readMany`/`editMany`、`lsp`、`rg`、`sh`/`ssh`、`fetchPage`）。
+> - **[Rust](https://rustup.rs)** *(可选)* — 仅用于编译原生桌面 `computer` 扩展。若本机未装 `cargo`（或传了 `--no-computer` / `-NoComputer`），安装脚本会自动禁用 `computer` 并正常安装其余 `runtime` 能力。
+> - **浏览器扩展与同类插件共存** — Chrome Relay 默认**不注册**（仅在显式传 `--with-browser-relay` / `-WithBrowserRelay` 时启用；传 `--no-browser` / `-NoBrowser` 可彻底禁用 `browser` 避免与已有浏览器工具重叠）。若本机已装同类批量读写插件（如 `agy-fast`），建议停用其一避免规则冲突。
+> - **[Codex CLI](https://github.com/openai/codex)** *(可选)* — 启用 `agy-reviewer` 跨模型审查（`npm i -g @openai/codex && codex login`；自动探测 `PATH`、npm 全局路径及 Windows 版 Codex Desktop）。若未安装 Codex CLI，`workflow` 会自动降级使用内置只读 `reviewer` 子代理（也可用 `--reviewer auto|codex|builtin` / `-Reviewer auto|codex|builtin` 显式指定）。
 
 一行命令检查就绪状态：
 ```bash

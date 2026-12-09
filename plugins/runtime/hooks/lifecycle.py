@@ -15,7 +15,90 @@ from pathlib import Path
 from typing import Any
 
 INJECTED_MARKER = "# Runtime (`agy-eval`)"
-RULES_PATH = Path(__file__).resolve().parent.parent / "prompts" / "runtime_rules.md"
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+RULES_PATH = PLUGIN_ROOT / "prompts" / "runtime_rules.md"
+CONFIG_PATH = PLUGIN_ROOT / "runtime.json"
+
+
+def _is_truthy_env(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
+
+
+def _feature_flags() -> tuple[bool, bool]:
+    cfg_browser = True
+    cfg_computer = True
+    if CONFIG_PATH.is_file():
+        try:
+            loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                if isinstance(loaded.get("browser"), bool):
+                    cfg_browser = loaded["browser"]
+                if isinstance(loaded.get("computer"), bool):
+                    cfg_computer = loaded["computer"]
+        except Exception:
+            pass
+    browser_enabled = False if _is_truthy_env("OMP_RUNTIME_DISABLE_BROWSER") else cfg_browser
+    computer_enabled = False if _is_truthy_env("OMP_RUNTIME_DISABLE_COMPUTER") else cfg_computer
+    return browser_enabled, computer_enabled
+
+
+def _adapt_rules_text(text: str, *, is_windows: bool, browser_enabled: bool, computer_enabled: bool) -> str:
+    if is_windows:
+        text = text.replace(
+            "`agy-eval [-t sec] [--reset] <<'EOF' ... EOF`",
+            "`@' ... '@ | agy-eval [-t sec] [--reset]`",
+        )
+
+    if browser_enabled and computer_enabled:
+        return text
+
+    if not browser_enabled and not computer_enabled:
+        text = text.replace(
+            "- Variables, imports, `browser` tabs, and `computer` handles persist across turns.",
+            "- Variables and imports persist across turns.",
+        )
+        text = text.replace(
+            "`agy-eval status | close [--all] | install-relay`",
+            "`agy-eval status | close [--all]`",
+        )
+        text = text.replace(
+            "- `await fetchPage(\"https://...\")` — extract clean Markdown via an ephemeral tab in the user's real logged-in Chrome (auto-closes; falls back to `fetch()`; use native `fetch()` for JSON APIs).",
+            "- `await fetchPage(\"https://...\")` — fetch and extract clean Markdown from a web page (use native `fetch()` for JSON APIs).",
+        )
+        text = text.replace("\n- Domain globals: `browser`, `computer`.", "")
+        text = text.replace("**Shell, Remote, Web & UI Globals**", "**Shell, Remote & Web Helpers**")
+        cut = text.find("\n## 2. ")
+        if cut != -1:
+            text = text[:cut].rstrip()
+        return text
+
+    if not browser_enabled:
+        text = text.replace(
+            "- Variables, imports, `browser` tabs, and `computer` handles persist across turns.",
+            "- Variables, imports, and `computer` handles persist across turns.",
+        )
+        text = text.replace(
+            "`agy-eval status | close [--all] | install-relay`",
+            "`agy-eval status | close [--all]`",
+        )
+        text = text.replace(
+            "- `await fetchPage(\"https://...\")` — extract clean Markdown via an ephemeral tab in the user's real logged-in Chrome (auto-closes; falls back to `fetch()`; use native `fetch()` for JSON APIs).",
+            "- `await fetchPage(\"https://...\")` — fetch and extract clean Markdown from a web page (use native `fetch()` for JSON APIs).",
+        )
+        text = text.replace("- Domain globals: `browser`, `computer`.", "- Domain global: `computer`.")
+        text = text.replace("## 2. Real Chrome (`browser`) & Native Desktop (`computer`)", "## 2. Native Desktop (`computer`)")
+        text = re.sub(r"\n- \*\*`browser`[^\n]*", "", text)
+        return text
+
+    # computer disabled, browser enabled
+    text = text.replace(
+        "- Variables, imports, `browser` tabs, and `computer` handles persist across turns.",
+        "- Variables, imports, and `browser` tabs persist across turns.",
+    )
+    text = text.replace("- Domain globals: `browser`, `computer`.", "- Domain global: `browser`.")
+    text = text.replace("## 2. Real Chrome (`browser`) & Native Desktop (`computer`)", "## 2. Real Chrome (`browser`)")
+    text = re.sub(r"\n- \*\*`computer`[\s\S]*?(?=\n\n## 3\. |\Z)", "", text)
+    return text
 
 
 def _state_dir() -> Path:
@@ -167,6 +250,13 @@ def _maybe_build_rules_injection(payload: dict[str, Any], prev: dict[str, Any]) 
         return None, prev_epoch
     if not text:
         return None, prev_epoch
+    browser_enabled, computer_enabled = _feature_flags()
+    text = _adapt_rules_text(
+        text,
+        is_windows=(os.name == "nt"),
+        browser_enabled=browser_enabled,
+        computer_enabled=computer_enabled,
+    )
     return text, epoch
 
 

@@ -5,11 +5,54 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
 INJECTED_MARKER = "# Engineering Workflow"
-RULES_PATH = Path(__file__).resolve().parent.parent / "prompts" / "workflow_rules.md"
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+RULES_PATH = PLUGIN_ROOT / "prompts" / "workflow_rules.md"
+CONFIG_PATH = PLUGIN_ROOT / "workflow.json"
+
+
+def _has_codex_bin() -> bool:
+    env_bin = os.environ.get("CODEX_BIN", "").strip()
+    if env_bin:
+        expanded = os.path.expanduser(env_bin)
+        return Path(expanded).is_file() or bool(shutil.which(expanded))
+    if shutil.which("codex"):
+        return True
+    candidates = [
+        Path.home() / ".local" / "bin" / ("codex.cmd" if os.name == "nt" else "codex"),
+        Path("/opt/homebrew/bin/codex"),
+        Path("/usr/local/bin/codex"),
+    ]
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        candidates.insert(0, Path(appdata) / "npm" / "codex.cmd")
+    if os.name == "nt":
+        candidates.append(Path.home() / ".codex" / "plugins" / ".plugin-appserver" / "codex.exe")
+    return any(cand.is_file() for cand in candidates)
+
+
+def _resolve_reviewer_backend() -> str:
+    mode = os.environ.get("WORKFLOW_REVIEWER", "").strip().lower()
+    if mode not in ("auto", "codex", "builtin"):
+        mode = "auto"
+        if CONFIG_PATH.is_file():
+            try:
+                loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    cfg_mode = str(loaded.get("reviewer") or "").strip().lower()
+                    if cfg_mode in ("auto", "codex", "builtin"):
+                        mode = cfg_mode
+            except Exception:
+                pass
+    if mode == "builtin":
+        return "builtin"
+    if mode == "codex":
+        return "codex"
+    return "codex" if _has_codex_bin() else "builtin"
 
 
 def _state_path() -> Path:
@@ -126,6 +169,44 @@ def _mark_injected(conversation_id: str | None, epoch: int) -> None:
         pass
 
 
+def _adapt_rules_text(text: str, *, is_windows: bool, reviewer_backend: str) -> str:
+    if reviewer_backend == "builtin":
+        text = text.replace(
+            "### 3. `reviewer` Gate (`agy-reviewer` CLI in `$PATH`)",
+            "### 3. `reviewer` Gate (built-in `reviewer` subagent)",
+        )
+        text = text.replace(
+            "- **How to Call (Event-Driven Background Tasks)**:\n"
+            "  - Launch `agy-reviewer [-m design|review|triage] <<'EOF' ... EOF` via `run_command(..., WaitMsBeforeAsync=500)`. Zero flags are required (`cwd` and conversation history are auto-detected from env), and exit **automatically wakes Main**—never poll in a loop.\n"
+            "  - Include in stdin: user intent, hard constraints, non-goals, diff / `file:line` scope, and verification output.\n"
+            "  - For multi-subsystem or multi-risk changes, launch multiple parallel `run_command(WaitMsBeforeAsync=500)` calls (one per slice, overlapping files where needed to catch cross-boundary seams) so each slice wakes Main independently. Use `manage_task(status|kill)` to inspect or cancel running reviews.",
+            "- **How to Call (Built-In Read-Only Subagent)**:\n"
+            "  - Launch `invoke_subagent(TypeName: \"reviewer\", Role: \"Independent Reviewer\", Prompt: \"...\")` (keep default `Model: \"inherit\"`); it runs asynchronously in the background and messages Main on completion—never poll in a loop.\n"
+            "  - Include in the prompt: mode (`design` / `review` / `triage`), raw user intent, hard constraints, non-goals, diff / `file:line` scope, and verification output.\n"
+            "  - For multi-subsystem or multi-risk changes, launch multiple parallel `reviewer` subagents (one per slice, overlapping files where needed to catch cross-boundary seams).",
+        )
+        text = text.replace(
+            "Re-verify accepted `P0–P1` fixes via `agy-reviewer -r <session_id> <<'EOF' ... EOF` (`WaitMsBeforeAsync=500`)",
+            "Re-verify accepted `P0–P1` fixes via `send_message` to the same `reviewer` subagent",
+        )
+        return text
+
+    if is_windows:
+        text = text.replace(
+            "`agy-reviewer [-m design|review|triage] <<'EOF' ... EOF`",
+            "`@' ... '@ | agy-reviewer [-m design|review|triage]`",
+        )
+        text = text.replace(
+            "`agy-reviewer -r <session_id> <<'EOF' ... EOF`",
+            "`@' ... '@ | agy-reviewer -r <session_id>`",
+        )
+    text = text.replace(
+        "Use `manage_task(status|kill)` to inspect or cancel running reviews.",
+        "Use `manage_task(status|kill)` to inspect or cancel running reviews. If `agy-reviewer` fails because Codex CLI is unavailable or unauthenticated, fall back to `invoke_subagent(TypeName: \"reviewer\", Role: \"Independent Reviewer\", Prompt: \"...\")`.",
+    )
+    return text
+
+
 def main() -> None:
     try:
         payload = json.load(sys.stdin)
@@ -164,6 +245,12 @@ def main() -> None:
     if not rules_text:
         print("{}")
         return
+
+    rules_text = _adapt_rules_text(
+        rules_text,
+        is_windows=(os.name == "nt"),
+        reviewer_backend=_resolve_reviewer_backend(),
+    )
 
     _mark_injected(conversation_id, epoch)
     output = {

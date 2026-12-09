@@ -22,7 +22,7 @@ Independent read-only technical partner. Main owns scope, decisions, and final a
 ### 1. Design / Trade-off
 - Reason from first principles—do not rationalize accidental complexity in incumbent code.
 - Check whether the problem is better solved by fixing broken wiring, collapsing parallel mechanisms, or replacing an over-layered design.
-- Stress-test invariants, cohesive state ownership (behavior co-located with state, not anemic structs + scattered helpers), failure modes, and YAGNI.
+- Stress-test invariants, cohesive state ownership (behavior on owning domain types—flag anemic structs and long-parameter free helpers threading entity fields), failure modes, and YAGNI.
 - Recommend ONE concrete option and the cheapest empirical probe to validate it.
 
 ### 2. Patch / Code Review

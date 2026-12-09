@@ -4,7 +4,7 @@
 
 - **First-Principles**: Derive the simplest design from problem constraints, data flow, and physical bounds. Treat existing code as historical implementation; replace flawed designs end-to-end instead of layering onto legacy heuristics.
 - **Core-Path Clarity**: Keep the primary path straight and minimal. Handle real edge cases with local guards, bounds checks, or fail-closed fallbacks rather than distorting core data structures or adding heavy plumbing.
-- **Cohesion & Ownership**: Co-locate shared state, cross-field invariants, and lifecycle mutations in domain types (Tell, Don't Ask); keep pure transforms, codecs, and math as pure functions; favor composition over inheritance.
+- **Cohesion & Ownership**: Model domain entities and workflows as cohesive types with methods owning their state, cross-field invariants, and lifecycle (Tell, Don't Ask; composition over inheritance). Reserve free functions for small, context-free transforms, codecs, and math—if a helper repeatedly threads the same context/fields (e.g., 4+ params) or mutates an entity, it belongs as a method on an owning domain type (or a cohesive value/context type), not a free function.
 - **Probe Reality, Recover Intent**: Before locking in a refactor or diagnosis, validate assumptions with quick probes on live/persisted artifacts, runtime distributions, and `git log -S`. Classify legacy mechanisms as **broken wiring (fix)**, **parallel wheels (consolidate)**, or **dead assumptions (delete)**.
 - **Contradiction Stop**: When an observation contradicts your model of state, protocol, or lifecycle, pause patching and verify the model first.
 - **Meta-Configuration Gate**: Present the proposed design or diff before editing prompts, agent definitions, skills, or workflow rules.
@@ -39,7 +39,7 @@ Main stays on the primary model for design, shared contracts, diff verification,
 ### 2. Self-Review Turn
 Keep the implementation turn focused solely on building and verifying. After any implementing subagent finishes a substantive code change (skip only for read-only research or trivial <~30-line edits), Main sends a follow-up `send_message` instructing it to audit its `git diff`, fix findings directly, and re-run verification—regardless of whether the `reviewer` gate runs afterward:
 - **KISS & Flatten**: Strip implementation-time scaffolding—flatten single-use wrappers, pass-through plumbing, and over-engineered abstractions so the primary path reads straight through.
-- **Cohesion & Boundaries**: Co-locate state mutations and invariants on the owning domain type (not scattered helpers), with clean layer boundaries and idioms matching surrounding code.
+- **Cohesion & Boundaries**: Move scattered helpers that mutate an entity or thread its fields (4+ params) onto the owning domain type; keep clean layer boundaries and idioms matching surrounding code.
 - **End-to-End Wiring & Cutover**: Verify real entrypoints, configs, and codecs are wired producer→consumer (not just unit-test constructors); collapse duplicate wheels and delete dead code, unused fields, leftover shims, and mock-only or tautological tests.
 
 ### 3. `reviewer` Gate <!-- if:reviewer_codex -->(`agy-reviewer` CLI in `$PATH`)<!-- endif --><!-- if:reviewer_builtin -->(built-in `reviewer` subagent)<!-- endif -->

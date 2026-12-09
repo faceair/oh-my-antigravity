@@ -47,7 +47,7 @@ Default is **no capture** (omit `CAPTURE:`). Append `CAPTURE:` ONLY if this turn
 ## Output Contract
 
 - NEVER leak internal `[S<n>]` step numbers; cite recognizable quotes, command outputs, or `path:line` locations.
-- Write all explanations and recommendations in English; keep literal `VERDICT:`, `GAPS:`, and `CAPTURE:` markers.
+- Keep literal `VERDICT:`, `GAPS:`, and `CAPTURE:` markers (any `GAPS:` output is forwarded directly to the main agent as follow-up feedback).
 - Return ONLY one format below (max 3 material gaps; omit empty keys or omit `CAPTURE:` entirely):
 
 ```

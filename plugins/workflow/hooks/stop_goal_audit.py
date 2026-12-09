@@ -499,9 +499,10 @@ def _format_feedback(gaps: str, *, round_num: int, max_rounds: int) -> str:
         f"Goal & Delivery Audit (Round {round_num}/{max_rounds}) found material goal or evidence gaps:\n\n"
         f"{gaps}\n\n"
         "Next steps:\n"
-        "- Valid gap: close it with the smallest sufficient change/verification, or narrow an overstated claim.\n"
-        "- Already met / false positive: briefly cite existing code or command output and finish.\n"
-        "- Repeated gap: check why the previous attempt fell short before retrying."
+        "- Unmet requirement or missing local verification: implement/verify it directly with the smallest sufficient change—do not dodge by reclassifying an in-scope requirement as 'deferred / follow-up'.\n"
+        "- Overstated claim only (requirement itself is met): narrow the claim to match actual evidence.\n"
+        "- Already met, false positive, or architecturally invalid premise: cite concrete code, rules, or command output to close the gap.\n"
+        "- Repeated gap: diagnose why the previous attempt fell short and act on it instead of repeating prose explanations."
     )
 
 
@@ -528,7 +529,7 @@ def _format_builtin_fallback(
         '- Invoke: `invoke_subagent(TypeName: "reviewer", Role: "Goal Delivery Auditor", Prompt: "...")`\n'
         f'- Opening goal: "{opening_clipped}"{checklist_note}\n'
         f"- Transcript commands: `{dehydrate_cmd} --users --full` and `{dehydrate_cmd} --turn --full`\n"
-        "- Require English-only output checking for dropped requirements, silent downgrades, unverified claims, and (for substantive changes) missing worker self-review or external reviewer gate.\n"
+        "- Check for dropped requirements, silent downgrades, unverified claims, and (for substantive changes) missing worker self-review or external reviewer gate.\n"
         f"- If material gaps are found, fix them and re-audit with the same `reviewer` subagent via `send_message` (up to {max_rounds} rounds) until pass or genuine blocker.\n"
         "- On pass, if the auditor surfaces any durable project/global lesson or repeatable multi-step playbook, persist it via `memory_store` (`learn` / `manage_skill`)."
         f"{activity_block}"

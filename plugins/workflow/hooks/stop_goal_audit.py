@@ -529,7 +529,7 @@ def _format_builtin_fallback(
         '- Invoke: `invoke_subagent(TypeName: "reviewer", Role: "Goal Delivery Auditor", Prompt: "...")`\n'
         f'- Opening goal: "{opening_clipped}"{checklist_note}\n'
         f"- Transcript commands: `{dehydrate_cmd} --users --full` and `{dehydrate_cmd} --turn --full`\n"
-        "- Check for dropped requirements, silent downgrades, unverified claims, and (for substantive changes) missing worker self-review or external reviewer gate.\n"
+        "- Check for dropped requirements, silent downgrades, unverified claims, and (for substantive changes) missing worker self-review or external reviewer gate; tell the auditor its findings will be returned directly to the main agent as follow-up feedback.\n"
         f"- If material gaps are found, fix them and re-audit with the same `reviewer` subagent via `send_message` (up to {max_rounds} rounds) until pass or genuine blocker.\n"
         "- On pass, if the auditor surfaces any durable project/global lesson or repeatable multi-step playbook, persist it via `memory_store` (`learn` / `manage_skill`)."
         f"{activity_block}"

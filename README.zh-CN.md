@@ -95,13 +95,17 @@ return { doc, hosts, axTree };
 3. **跨模型异步独立裁判（`agy-reviewer`）**：在交付关键改动前，主模型通过原生后台任务并行拉起 `agy-reviewer`（跑完自动事件唤醒主线程，零轮询等待）：
    - 底层调用只读沙箱模式的 **OpenAI Codex**（⚠️ **需要你自己额外安装并登录 `codex` CLI**），用**完全不同的模型家族**打破同模型自审的思维盲区；
    - 自动读取并脱水你们的真实聊天记录（防止主模型转述需求时“报喜不报忧”），同时由主模型把关最终裁决，主动挡掉吹毛求疵的“过度防御”建议。
+4. **回合结束目标与交付审计（Stop Hook：`stop_goal_audit`）**：每次**修改了文件**且 `update_steps` 中无未完成步骤的回合结束时自动触发，专门核对“原始需求是否完整交付、改动是否落到真实路径、声称是否有证据、子代理自审与外部审查是否发起”，而非挑代码风格刺：
+   - 自动汇总首轮与近期用户需求、工具活动、最终答复，以及完整的 subagent / `agy-reviewer` 调用参数与回信（包含跨回合到达的异步回信及原始调用）；
+   - `VERDICT: pass` 静默放行，并顺带把本轮沉淀的长期经验/可复用流程静默写入 `memory_store`（纯调研/排障等未改文件的实质性回合仍由 `memory` 的 `stop_autolearn` 兜底）；`VERDICT: gaps` 自动打回主模型补齐缺口，并通过 `codex exec resume` 续审（单轮用户请求最多 `12` 轮，你发下一条新消息后自动清零重新计数）；
+   - 未安装 Codex CLI 或选用 `--reviewer builtin` 时，自动优雅降级为携带同一份完整活动快照引导内置 `reviewer` 子代理核验。
 
 #### 跟 Antigravity 自带的 `/swarm` 和默认 Orchestrator 有什么区别？
 
 | 维度 | Antigravity 自带 `/swarm` | 默认子代理 / `run_workflow` | `oh-my-antigravity` (`workflow`) |
 | :--- | :--- | :--- | :--- |
 | **启动与沟通成本** | **重型公共留言板模式**：需专门进 `/swarm`、配 Coordinator 和 Monitor，多个 Agent 围着留言板发帖盖楼——适合大型开放式探索，日常写代码太重太慢。 | 临时派 `self` 子代理（背着主模型全套臃肿规则，缓存命中差），或每次手写一次性编排脚本。 | **日常对话零门槛直出**：任何普通会话直接并发派发精简 `flash` `worker`（高缓存命中率，且完整享有 `agy-eval` + `lsp`）。 |
-| **质量与审查机制** | 同一模型池里的 Agent 互相讨论。 | 写完即交差，同一个模型自己审自己（同源盲区，容易互相放水或堆砌防御代码）。 | **两道独立关卡**：先强制子代理做**减法自检**，再拉起外部异构 **Codex 交叉审查** + 主模型反过度防御分诊。 |
+| **质量与审查机制** | 同一模型池里的 Agent 互相讨论。 | 写完即交差，同一个模型自己审自己（同源盲区，容易互相放水或堆砌防御代码）。 | **三道独立关卡**：先强制子代理做**减法自检**，再拉起外部异构 **Codex 代码审查**（`agy-reviewer`），最后在回合结束触发 **Goal & Delivery 交付审计**（`stop_goal_audit`）。 |
 | **推进速度** | 留言板回合制往返。 | 常被拆成串行批次互相等。 | **依赖图（DAG）最大化并发**：无依赖切片全开，后台审查完自动事件唤醒主线程。 |
 
 ---
@@ -174,7 +178,8 @@ flowchart LR
     W -->|2. 主控强制减法自检| B
     B -->|3. 后台异步异构把关| C["agy-reviewer (需自配 Codex CLI)"]
     B -->|操作真实 Chrome 与后台桌面应用| R["agy-eval 常驻运行时"]
-    B -->|任务收工| M["自动沉淀经验与项目专属技能"]
+    B -->|4. 回合结束目标交付审计| G["stop_goal_audit (放行/打回 & 静默沉淀)"]
+    G -->|长期经验与项目技能| M["Memory & Repo Skills"]
     S["夜间蒸馏 / 每周瘦身"] -->|越用越精炼| M
 ```
 
@@ -201,12 +206,18 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>3. 配置 Codex CLI（使用 <code>agy-reviewer</code> 异构审查时必需）</b></summary>
+<summary><b>3. 配置 Codex CLI（用于 <code>agy-reviewer</code> 异构审查与 Goal Audit）</b></summary>
 
-`agy-reviewer` 依赖你本机自行安装并认证的 OpenAI Codex CLI（以 `codex exec -s read-only` 只读隔离运行）。如需修改默认模型或推理档位，可在 `~/.zshrc` / `~/.bashrc` 中配置：
+`agy-reviewer` 与回合结束的目标交付审计（`stop_goal_audit`）依赖你本机自行安装并认证的 OpenAI Codex CLI（以 `codex exec -s read-only` 只读隔离运行）。如需自定义模型、推理档位或审计行为，可在 `~/.zshrc` / `~/.bashrc` 中配置：
 ```bash
-export REVIEWER_MODEL="gpt-6.2-sol"   # 改为你本地 Codex 账号支持的模型名
-export REVIEWER_EFFORT="medium"       # low | medium | high | xhigh | max
+export REVIEWER_MODEL="gpt-6.2-sol"         # 改为你本地 Codex 账号支持的模型名
+export REVIEWER_EFFORT="medium"             # low | medium | high | xhigh | max
+
+# 可选：Stop-Time Goal & Delivery Audit 开关与参数
+export WORKFLOW_GOAL_AUDIT="true"           # 设为 false/0 可关闭
+export WORKFLOW_GOAL_AUDIT_MAX_ROUNDS="12"  # 单轮用户请求最大打回轮数（新用户消息自动重置）
+export WORKFLOW_GOAL_AUDIT_EFFORT="medium"  # 默认复用 REVIEWER_EFFORT
+export WORKFLOW_GOAL_AUDIT_TIMEOUT="210"    # 单轮审计超时秒数
 ```
 
 </details>

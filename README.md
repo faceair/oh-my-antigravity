@@ -96,13 +96,17 @@ Stop watching a single agent edit files one by one—or trusting a model to grad
 3. **Async Cross-Model Reviewer (`agy-reviewer`)**: Before shipping non-trivial changes, Main fires `agy-reviewer` as native background tasks—waking Main automatically on completion:
    - Runs an isolated, read-only **OpenAI Codex** session (**requires your own `codex` CLI installed & logged in**) so a *different model family* challenges Gemini/Claude's assumptions.
    - Automatically distills your raw conversation history so requirements lost in Main's summary get caught—while Main actively pushes back on nitpicky, over-defensive `P1` suggestions.
+4. **Stop-Time Goal & Delivery Audit (`stop_goal_audit`)**: Automatically runs when a file-editing turn finishes (with no pending/in-progress `update_steps`) to catch dropped requirements, silent downgrades, unverified claims, or skipped self-review/external review gates:
+   - Inspects your opening & recent user requests, tool activity, final reply, and full subagent / `agy-reviewer` calls and replies (including cross-turn async replies).
+   - `VERDICT: pass` exits silently (and persists any optional durable `CAPTURE:` memories/skills via `memory_store`, while non-editing substantive turns remain covered by `memory`'s `stop_autolearn`); `VERDICT: gaps` bounces Main to close material gaps and resumes the same read-only Codex session via `codex exec resume` (up to `12` rounds per user turn, resetting on the next user message).
+   - When Codex CLI is unavailable or `--reviewer builtin` is selected, degrades cleanly to nudging the built-in `reviewer` subagent once with the same full activity snapshot.
 
 #### How This Differs from Antigravity's Built-in `/swarm` & Orchestrator
 
 | Dimension | Antigravity `/swarm` | Default Orchestrator / `run_workflow` | `oh-my-antigravity` (`workflow`) |
 | :--- | :--- | :--- | :--- |
 | **Coordination Overhead** | Heavy **shared message board**: requires starting `/swarm`, spawning a monitor, and agents chatting on a public board—great for open-ended brainstorming, slow for daily coding. | Ad-hoc `self` subagents (inheriting bloated main prompts, poor cache hits) or writing custom Python orchestration scripts per task. | **Zero-ceremony daily driver**: works in any normal chat. Lean `flash` workers keep a tiny, cache-friendly prompt and still get full `agy-eval` + `lsp` power. |
-| **Quality Control** | Peer agents debating from the **same model pool**. | Single-pass execution; same model reviews itself (shared blind spots & rubber-stamping). | **Two-stage gate**: forced **subtraction self-review** + **cross-model Codex verification** (`agy-reviewer`) with anti-over-defense triage. |
+| **Quality Control** | Peer agents debating from the **same model pool**. | Single-pass execution; same model reviews itself (shared blind spots & rubber-stamping). | **Three-stage gate**: forced **subtraction self-review** + **cross-model Codex code review** (`agy-reviewer`) + **Stop-time Goal & Delivery Audit** (`stop_goal_audit`). |
 | **Execution Pacing** | Conversational board turns. | Often serialized into rigid batches/waves. | **DAG max-parallelism**: unblocked slices dispatch immediately; background reviews wake Main reactively with zero polling. |
 
 ---
@@ -175,7 +179,8 @@ flowchart LR
     W -->|2. Forced Subtraction Self-Review| B
     B -->|3. Async Cross-Model Gate| C["agy-reviewer (Codex CLI)"]
     B -->|Real Chrome & Desktop Apps| R["agy-eval Runtime"]
-    B -->|Task Finished| M["Auto-Learn → Memory & Repo Skills"]
+    B -->|4. Stop-Time Goal Audit| G["stop_goal_audit (Pass / Bounce & Capture)"]
+    G -->|Durable Lessons| M["Memory & Repo Skills"]
     S["Nightly / Weekly Cleanup"] -->|Distill & Deduplicate| M
 ```
 
@@ -202,12 +207,18 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>3. Configure Codex CLI for <code>agy-reviewer</code></b></summary>
+<summary><b>3. Configure Codex CLI for <code>agy-reviewer</code> &amp; Goal Audit</b></summary>
 
-`agy-reviewer` shells out to your local OpenAI Codex CLI (`codex exec -s read-only`). Install and authenticate it yourself first, and optionally customize the model/effort in `~/.zshrc` or `~/.bashrc`:
+`agy-reviewer` and the Stop-time Goal & Delivery Audit (`stop_goal_audit`) shell out to your local OpenAI Codex CLI (`codex exec -s read-only`). Install and authenticate it yourself first, and optionally customize settings in `~/.zshrc` or `~/.bashrc`:
 ```bash
-export REVIEWER_MODEL="gpt-6.2-sol"   # set to a model available on your Codex account
-export REVIEWER_EFFORT="medium"       # low | medium | high | xhigh | max
+export REVIEWER_MODEL="gpt-6.2-sol"         # model available on your Codex account
+export REVIEWER_EFFORT="medium"             # low | medium | high | xhigh | max
+
+# Optional: Stop-time Goal & Delivery Audit controls
+export WORKFLOW_GOAL_AUDIT="true"           # set to false/0 to disable
+export WORKFLOW_GOAL_AUDIT_MAX_ROUNDS="12"  # max bounce rounds per user turn (resets on next user message)
+export WORKFLOW_GOAL_AUDIT_EFFORT="medium"  # defaults to REVIEWER_EFFORT
+export WORKFLOW_GOAL_AUDIT_TIMEOUT="210"    # seconds per audit round
 ```
 
 </details>

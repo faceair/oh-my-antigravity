@@ -13,8 +13,9 @@ Continue the audit (Round {{roundNum}}/{{maxRounds}}) against the open gaps and 
 
 ## Follow-Up Rules
 - Close any gap substantively fixed or backed by concrete evidence; never reopen resolved items or add new criteria.
-- For a still-open gap, state why the last attempt fell short and give a concrete next step instead of repeating prior criticism.
-- Use the same output format (`VERDICT: pass` with optional `CAPTURE:`, `VERDICT: gaps`, or `VERDICT: halt` ONLY when genuinely blocked on an external/human decision or after repeated zero-progress attempts).
+- Respect Main's reasoned triage: if Main explicitly maintains a rejection of an over-defensive reviewer finding or non-essential implementation detail with concrete code/evidence (without violating an explicit user goal), accept it (`VERDICT: pass`)—or, if it genuinely requires user sign-off, emit `VERDICT: halt`. NEVER bounce `VERDICT: gaps` repeatedly to force compliance or while asking for user approval (returning `gaps` blocks the turn from reaching the user).
+- For a still-open material gap, state why the last attempt fell short and give a concrete next step instead of repeating prior criticism.
+- Use the same output format (`VERDICT: pass` with optional `CAPTURE:`, `VERDICT: gaps`, or `VERDICT: halt` when blocked on an external/human decision or after repeated zero-progress attempts).
 
 If halting:
 VERDICT: halt

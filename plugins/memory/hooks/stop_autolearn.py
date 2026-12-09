@@ -181,10 +181,20 @@ def main() -> None:
         project_name=project_dir.name if project_dir else None,
     )
 
-    enabled = os.environ.get("AUTOLEARN_AUTO_CONTINUE", "true").strip().lower()
-    if enabled in ("0", "false", "no", "off"):
-        print("{}")
-        return
+    raw_enabled = os.environ.get("AUTOLEARN_AUTO_CONTINUE")
+    if raw_enabled is not None:
+        enabled = raw_enabled.strip().lower()
+        if enabled in ("0", "false", "no", "off"):
+            print("{}")
+            return
+    else:
+        # When the sibling workflow plugin's stop_goal_audit handles capture silently,
+        # skip the noisy Main-agent "Automated capture turn" continuation nudge.
+        workflow_auditor = Path(__file__).resolve().parent.parent.parent / "workflow" / "hooks" / "stop_goal_audit.py"
+        audit_enabled = os.environ.get("WORKFLOW_GOAL_AUDIT", "true").strip().lower() not in ("0", "false", "no", "off")
+        if workflow_auditor.is_file() and audit_enabled:
+            print("{}")
+            return
 
     if payload.get("continuationActive") is True:
         print("{}")

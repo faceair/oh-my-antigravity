@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -19,6 +18,14 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from dehydrate_transcript import extract_conversation_history  # noqa: E402
+
+DEHYDRATOR_PATH = Path(__file__).resolve().parent / "dehydrate_transcript.py"
 
 
 def _resolve_codex_bin() -> str:
@@ -93,110 +100,6 @@ def _resolve_transcript_path(explicit: str | None) -> str | None:
     return str(cand) if cand.is_file() else None
 
 
-def _clip(text: str, limit: int) -> str:
-    text = text.strip()
-    if len(text) <= limit:
-        return text
-    return text[: limit - 3].rstrip() + "..."
-
-
-def extract_conversation_history(transcript_path: str, max_chars: int = 7000) -> str:
-    """Distill User + final Assistant replies from transcript.jsonl within max_chars.
-
-    Drops system messages, tool calls/outputs, and Auto-Learn capture turns.
-    Preserves the opening exchange plus as many recent turns as fit in budget.
-    """
-    path = Path(transcript_path)
-    if not path.is_file():
-        return ""
-
-    by_step: dict[int, dict[str, Any]] = {}
-    order: list[int] = []
-    try:
-        with path.open("r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(obj, dict):
-                    continue
-                step = obj.get("step_index")
-                if isinstance(step, int):
-                    if step not in by_step:
-                        order.append(step)
-                    by_step[step] = obj
-                else:
-                    idx = -(len(order) + 1)
-                    order.append(idx)
-                    by_step[idx] = obj
-    except OSError:
-        return ""
-
-    entries: list[str] = []
-    in_autolearn = False
-    for key in order:
-        obj = by_step[key]
-        tp = obj.get("type")
-        content = obj.get("content")
-        if tp == "SYSTEM_MESSAGE":
-            if isinstance(content, str) and "Automated capture turn" in content:
-                in_autolearn = True
-            continue
-        if tp == "USER_INPUT":
-            in_autolearn = False
-            if not isinstance(content, str) or not content.strip():
-                continue
-            m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", content, re.DOTALL)
-            clean = m.group(1).strip() if m else content.strip()
-            if clean:
-                entries.append(f"[User] {_clip(clean, 1200)}")
-        elif tp == "PLANNER_RESPONSE":
-            if in_autolearn or obj.get("tool_calls"):
-                continue
-            if not isinstance(content, str) or not content.strip():
-                continue
-            if content.strip() == "No new memory.":
-                continue
-            entries.append(f"[Assistant] {_clip(content, 500)}")
-
-    if not entries:
-        return ""
-
-    joined = "\n\n".join(entries)
-    if len(joined) <= max_chars:
-        return joined
-
-    # Keep opening turn(s) (first User + optional first Assistant) + most recent turns within budget.
-    head_count = 2 if len(entries) >= 2 and entries[0].startswith("[User]") and entries[1].startswith("[Assistant]") else 1
-    head = entries[:head_count]
-    rest = entries[head_count:]
-
-    head_text = "\n\n".join(head)
-    marker_budget = 64
-    avail = max_chars - len(head_text) - marker_budget
-    tail: list[str] = []
-    used = 0
-    for item in reversed(rest):
-        add = len(item) + (2 if tail else 0)
-        if used + add > avail:
-            break
-        tail.append(item)
-        used += add
-    tail.reverse()
-
-    omitted = len(rest) - len(tail)
-    parts = [head_text]
-    if omitted > 0:
-        parts.append(f"... [{omitted} earlier messages omitted] ...")
-    if tail:
-        parts.append("\n\n".join(tail))
-    return "\n\n".join(parts)
-
-
 def parse_codex_jsonl(stdout: str) -> tuple[str | None, str]:
     """Extract session/thread ID and fallback assistant reply from `codex exec --json` output."""
     session_id: str | None = None
@@ -247,7 +150,12 @@ def _kill_proc_group(proc: subprocess.Popen[str], sig: int) -> None:
             pass
 
 
-def run_codex(cmd: list[str], prompt: str, cwd: str | None = None) -> dict[str, Any]:
+def run_codex(
+    cmd: list[str],
+    prompt: str,
+    cwd: str | None = None,
+    timeout: float | None = DEFAULT_TIMEOUT,
+) -> dict[str, Any]:
     with tempfile.NamedTemporaryFile(prefix="codex-reviewer-", suffix=".md", delete=False) as tf:
         out_path = tf.name
 
@@ -278,7 +186,7 @@ def run_codex(cmd: list[str], prompt: str, cwd: str | None = None) -> dict[str, 
             start_new_session=(os.name != "nt"),
         )
         try:
-            stdout, stderr = proc.communicate(input=prompt, timeout=DEFAULT_TIMEOUT)
+            stdout, stderr = proc.communicate(input=prompt, timeout=timeout)
         except subprocess.TimeoutExpired:
             _kill_proc_group(proc, sigkill)
             proc.communicate()
@@ -337,7 +245,11 @@ def cmd_start(ns: argparse.Namespace) -> dict[str, Any]:
     if transcript_path:
         history = extract_conversation_history(transcript_path)
         if history:
-            sections.append(f'<conversation_history transcript_path="{transcript_path}">\n{history}\n</conversation_history>')
+            sections.append(
+                f'<conversation_history transcript_path="{transcript_path}" dehydrator="python3 {DEHYDRATOR_PATH} {transcript_path} [--turn|--calls|--step N --full]">\n'
+                f"{history}\n"
+                f"</conversation_history>"
+            )
     sections.append(f"<assignment_packet>\n{packet}\n</assignment_packet>")
     full_prompt = "\n\n".join(sections)
 

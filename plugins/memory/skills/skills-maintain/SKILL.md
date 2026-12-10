@@ -104,6 +104,7 @@ EOF
 - **Unattended scheduled runs (managed skills only)**:
   - **Global `~/.agents/skills`**: Clean dead shells; merge clearly duplicate/fragmented managed clusters; relocate project-specific managed skills into `<repo>/.agents/skills/` if the repo exists, or delete if all referenced local paths are gone and unreferenced.
   - **Project `<workspace>/.agents/skills`**: Clean dead shells; when a workspace has many managed skills (`>= 8`) with clear duplicate/fragmented clusters, merge them (keeping coverage `>= 0.5` and preserving `scripts/`); prune obsolete one-off debugging notes.
+  - **Prose hygiene (`no-prose`)**: Flag or trim skill statements that merely restate code/types or duplicate an existing lint/test; prefer sinking mechanically enforceable rules into code/lint and deleting the superseded prose.
 
 ### 4. Third-Party Skill Pack Audit (Manual)
 

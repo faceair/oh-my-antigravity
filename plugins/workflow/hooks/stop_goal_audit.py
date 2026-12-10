@@ -531,7 +531,7 @@ def _format_builtin_fallback(
         f"- Transcript commands: `{dehydrate_cmd} --users --full` and `{dehydrate_cmd} --turn --full`\n"
         "- Check for dropped requirements, silent downgrades, unverified claims, and (for substantive changes) missing worker self-review or external reviewer gate; tell the auditor its findings will be returned directly to the main agent as follow-up feedback.\n"
         f"- If material gaps are found, fix them and re-audit with the same `reviewer` subagent via `send_message` (up to {max_rounds} rounds) until pass or genuine blocker.\n"
-        "- On pass, if the auditor surfaces any durable project/global lesson or repeatable multi-step playbook, persist it via `memory_store` (`learn` / `manage_skill`)."
+        "- On pass, default to no capture; persist via `memory_store` (`learn` / `manage_skill`) ONLY if the auditor surfaces signal passing all three checks: (1) durable beyond one-off SHAs/numbers/session state, (2) changes future behavior without restating code/`AGENTS.md`/skills, and (3) cannot yet be enforced mechanically via types/lint/tests (prefer updating an existing skill over duplicating into `learned.md`)."
         f"{activity_block}"
     )
 

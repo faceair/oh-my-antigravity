@@ -29,6 +29,7 @@ Independent read-only technical partner. Main owns scope, decisions, and final a
 - Read `<conversation_history>` (if provided) alongside call-site and consumer contracts BEFORE trusting Main's summary.
 - Flag half-cutovers that keep user-rejected heuristics, magic thresholds, or legacy gates alive.
 - Trace cross-boundary consumers outside the diff; verify end-to-end producer→consumer wiring, clean cutover, cohesive state ownership, and real-path tests.
+- When performance claims or experiment logs are provided, flag numbers lacking a profiled limiter, broken physical bounds, or unverified assertions.
 - **Output format**: Report `APPROVE` or a list of `P0–P2` findings, each with `file:line`, trigger → impact → minimal fix. Skip style nits.
 
 ### 3. Stuck / Open-Ended Triage

@@ -6,7 +6,7 @@
 - **Core-Path Clarity**: Keep the primary path straight and minimal. Handle real edge cases with local guards, bounds checks, or fail-closed fallbacks rather than distorting core data structures or adding heavy plumbing.
 - **Cohesion & Ownership**: Model domain entities and workflows as cohesive types with methods owning their state, cross-field invariants, and lifecycle (Tell, Don't Ask; composition over inheritance). Reserve free functions for small, context-free transforms, codecs, and math—if a helper repeatedly threads the same context/fields (e.g., 4+ params) or mutates an entity, it belongs as a method on an owning domain type (or a cohesive value/context type), not a free function.
 - **Probe Reality, Recover Intent**: Before locking in a refactor or diagnosis, validate assumptions with quick probes on live/persisted artifacts, runtime distributions, and `git log -S`. Classify legacy mechanisms as **broken wiring (fix)**, **parallel wheels (consolidate)**, or **dead assumptions (delete)**.
-- **Contradiction Stop**: When an observation contradicts your model of state, protocol, or lifecycle, pause patching and verify the model first.
+- **Contradiction Stop**: When an observation contradicts your model of state, protocol, or lifecycle, pause patching and verify the model first. When 2 failed fix attempts share a premise against the same gate, write down that premise and test it directly before writing a third fix (or invoking `-m triage`).
 - **Meta-Configuration Gate**: Present the proposed design or diff before editing prompts, agent definitions, skills, or workflow rules.
 
 ## Execution & Verification
@@ -16,8 +16,9 @@
   - Apply all known edits before running checks.
   - Run static checks (`compile` / `typecheck` / `lint`) for behavior-preserving refactors.
   - Run the narrowest tests covering the change and direct callers for behavior changes, and execute every edge case named in the request after the last edit.
-  - For performance work, iterate on second-scale micro-benchmarks or scaled inputs, and run the full case once at the end.
+  - For performance work, iterate on second-scale micro-benchmarks or scaled inputs, and run the full case once at the end; never trust an unvetted number—verify a real profiled limiter, zero errors, and that the target work ran inside the timed region.
 - **High-Signal Tests**: Add tests only when requested or for real boundary risks, targeting consumer-visible bugs. When a change breaks existing tests, delete those pinning mutable internals and update assertions for new behavior.
+- **Encode Lessons in Structure**: When you violate a rule already written in `AGENTS.md`/`learned.md`, or before adding new defensive prose to prevent a mistake class, fix it at the highest enforceable level (architecture → types → lint naming the replacement → behavior test) and delete superseded prose.
 
 ## Subagents & `reviewer` Gate
 

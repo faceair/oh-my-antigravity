@@ -334,9 +334,13 @@ TOOLS = [
     {
         "name": "learn",
         "description": (
-            "Capture a durable, self-contained lesson into project-scoped learned.md (or global MEMORY.md). "
-            "Newest-first, deduplicated, secret-redacted, capped at 100 entries. Use sparingly for concrete "
-            "facts, constraints, pitfalls, or user preferences."
+            "Capture a durable, self-contained lesson into project-scoped learned.md (later distilled into "
+            "project MEMORY.md by memory-consolidate) or global MEMORY.md (scope='global', cross-project "
+            "preferences only). Newest-first, deduplicated, secret-redacted, capped at 100 entries. "
+            "Record only what stays true long-term, changes future agent behavior, and is not already "
+            "stated in code/AGENTS.md/skills or mechanically enforceable by types/lint/tests—route "
+            "repo-wide architecture contracts to AGENTS.md and repeatable multi-step playbooks to "
+            "manage_skill (skip one-off SHAs, scratch numbers, or narratives)."
         ),
         "inputSchema": {
             "type": "object",

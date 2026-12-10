@@ -239,7 +239,7 @@ def main() -> None:
     header_lines.extend([
         "Rules:",
         "- Memory is heuristic context; verify against current repo state, runtime output, and user instructions when they conflict.",
-        "- Persist durable facts (`learn`) or repeatable playbooks (`manage_skill`, `scope='project'` by default) sparingly via `memory_store`.",
+        "- Persist only durable facts/prefs (`learn`) or repeatable playbooks (`manage_skill`, `scope='project'` by default) sparingly via `memory_store`; skip anything restating code/`AGENTS.md`/skills or mechanically enforceable via types/lint/tests.",
     ])
 
     sections = ["\n".join(header_lines)]

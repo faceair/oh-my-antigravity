@@ -54,7 +54,8 @@ For each affected project `<name>` under `~/.gemini/memory/projects/<name>/`:
    - High-signal startup overview injected on session start and after `/compact`. Focus only on what an agent must know immediately upon opening the repo.
 4. **Reconcile & Prune `learned.md`**:
    - Absorb durable lessons from `learned.md` into `MEMORY.md`.
-   - Remove entries in `learned.md` that are **superseded, contradictory, or already cleanly captured in `MEMORY.md`**, keeping only recent, still-valid, high-signal lessons that aren't redundant (never blindly wipe active user preferences or unabsorbed recent lessons).
+   - Remove entries in `learned.md` that are **superseded, contradictory, already enforced by code/lint/`AGENTS.md`, or cleanly captured in `MEMORY.md`**, keeping only recent, still-valid, high-signal lessons that aren't redundant (never blindly wipe active user preferences or unabsorbed recent lessons).
+   - When the same mistake class recurs across **2+ distinct sessions** (count distinct sessions from transcripts, using `learned.md` as leads—multiple records of the same incident across a transcript and `learned.md` count as 1), flag it under `## Invariants & Pitfalls` as a candidate to **sink into architecture, types, lint, or tests** instead of adding more prose.
    - If `raw_memories.md` exists, delete it so stale raw dumps do not accumulate.
 
 ### 4. Advance Watermark

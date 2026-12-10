@@ -41,7 +41,7 @@ This is **NOT** a general code-style review or defensive edge-case audit. Verify
 
 ## Optional Capture (ONLY on `VERDICT: pass`)
 
-Default is **no capture** (omit `CAPTURE:`). Append `CAPTURE:` ONLY if this turn surfaced non-obvious, durable knowledge (skip routine logs, one-off status, facts obvious from code, guesses, and secrets):
+Default is **no capture** (omit `CAPTURE:`). Append `CAPTURE:` ONLY if this turn surfaced signal that passes all three checks: (1) durable beyond one-off SHAs, scratch numbers, or session state, (2) changes future agent behavior without restating code, `AGENTS.md`, or existing skills, and (3) cannot yet be enforced mechanically via types/lint/tests (never capture secrets, guesses, or routine logs; prefer updating an existing skill via `skills[]` over duplicating into `memories[]`):
 - `memories[]`: `{ "scope": "project"|"global", "memory": "<1-2 sentence fact/constraint/pitfall/preference>", "context": "<short trigger>" }` (default `"project"`; `"global"` only for explicit cross-project user preferences).
 - `skills[]`: `{ "action": "create"|"update", "scope": "project"|"global", "name": "<kebab-case>", "description": "<1-line trigger>", "body": "<concise markdown steps, no frontmatter>" }` — repeatable multi-step playbooks ONLY; never turn a 1-line fact into a skill.
 

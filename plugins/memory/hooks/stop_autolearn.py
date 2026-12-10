@@ -25,10 +25,12 @@ READONLY_BRIEF_RE = re.compile(r"\bread[- ]?only\b|只读", re.IGNORECASE)
 NUDGE_MARKER = "Automated capture turn"
 
 NUDGE_REASON = (
-    f"{NUDGE_MARKER} (not a user reply). If the previous turn produced durable, reusable signal, "
-    "save it via `memory_store` (`learn` for facts/prefs, or `manage_skill` with `scope='project'` for "
-    "workspace-specific playbooks and `scope='global'` only for cross-project skills). "
-    "Otherwise reply 'No new memory.' and stop."
+    f"{NUDGE_MARKER} (not a user reply). Save to `memory_store` ONLY if the previous turn produced "
+    "signal that passes all three checks: (1) durable beyond one-off SHAs/numbers/session state, "
+    "(2) changes future agent behavior without restating code, `AGENTS.md`, or existing skills, and "
+    "(3) cannot yet be enforced mechanically via types/lint/tests. Prefer updating an existing skill "
+    "(`manage_skill`, `scope='project'` by default, `scope='global'` only for cross-project skills) "
+    "over duplicating into `learned.md` (`learn`). Otherwise reply 'No new memory.' and stop."
 )
 
 

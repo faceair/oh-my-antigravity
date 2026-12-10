@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import locale
 import os
 import shutil
 import signal
@@ -92,8 +93,6 @@ ISOLATION_FLAGS = [
     "apps",
     "--disable",
     "plugins",
-    "--disable",
-    "skill_search",
     "--disable",
     "hooks",
     "--enable",
@@ -233,12 +232,38 @@ def run_codex(
             pass
 
 
+def _decode_stdin_bytes(raw: bytes) -> str:
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    enc = locale.getpreferredencoding(False)
+    if enc and enc.lower().replace("_", "-") not in ("utf-8", "utf8"):
+        try:
+            return raw.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            pass
+    if os.name == "nt":
+        for fallback in ("oem", "mbcs", "gb18030"):
+            try:
+                return raw.decode(fallback)
+            except (LookupError, UnicodeDecodeError):
+                pass
+    return raw.decode("utf-8", errors="replace")
+
+
 def _read_stdin_text(label: str) -> str:
     if not sys.stdin.isatty():
-        text = sys.stdin.read().strip()
+        buf = getattr(sys.stdin, "buffer", None)
+        raw_text = _decode_stdin_bytes(buf.read()) if buf is not None else sys.stdin.read()
+        text = raw_text.strip()
         if text:
             return text
-    hint = "@' ... '@ | agy-reviewer" if os.name == "nt" else "agy-reviewer <<'EOF' ... EOF"
+    hint = (
+        "$OutputEncoding = [Text.UTF8Encoding]::new($false); @' ... '@ | agy-reviewer"
+        if os.name == "nt"
+        else "agy-reviewer <<'EOF' ... EOF"
+    )
     raise ValueError(f"{label} is required on stdin (e.g. {hint}).")
 
 

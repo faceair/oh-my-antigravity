@@ -20,6 +20,7 @@ try:
 except ImportError:
     msvcrt = None  # type: ignore[assignment]
 import json
+import locale
 import os
 import shutil
 import socket
@@ -210,6 +211,31 @@ def _save_image_block(block: dict[str, Any]) -> str:
     return out_path
 
 
+def _decode_stdin_bytes(raw: bytes) -> str:
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    enc = locale.getpreferredencoding(False)
+    if enc and enc.lower().replace("_", "-") not in ("utf-8", "utf8"):
+        try:
+            return raw.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            pass
+    if os.name == "nt":
+        for fallback in ("oem", "mbcs", "gb18030"):
+            try:
+                return raw.decode(fallback)
+            except (LookupError, UnicodeDecodeError):
+                pass
+    return raw.decode("utf-8", errors="replace")
+
+
+def _read_stdin_text() -> str:
+    buf = getattr(sys.stdin, "buffer", None)
+    return _decode_stdin_bytes(buf.read()) if buf is not None else sys.stdin.read()
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="agy-eval",
@@ -249,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
                 if sys.stdin.isatty():
                     sys.stderr.write("Error: code is required via stdin or -c.\n")
                     return 1
-                code = sys.stdin.read()
+                code = _read_stdin_text()
             if not code.strip():
                 sys.stderr.write("Error: empty code.\n")
                 return 1

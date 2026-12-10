@@ -99,8 +99,35 @@ export interface HelperBundle {
 }
 
 const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder();
 const INTERNAL_URL_RE = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/i;
 const SKIP_DIRS = new Set([".git", "node_modules", "target", "dist", "__pycache__", ".venv", "venv"]);
+const MAX_RG_FALLBACK_BYTES = 2 * 1024 * 1024;
+const BINARY_EXTS = new Set([
+	".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".tiff", ".psd",
+	".mp3", ".mp4", ".wav", ".mov", ".avi", ".mkv", ".flac",
+	".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar",
+	".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+	".exe", ".dll", ".so", ".dylib", ".node", ".wasm", ".o", ".a", ".pyc", ".class",
+	".ttf", ".otf", ".woff", ".woff2", ".sqlite", ".db",
+]);
+
+function findRgBin(): string | null {
+	const envBin = Bun.env.RG_BIN?.trim();
+	if (envBin) {
+		const resolved = Bun.which(envBin);
+		if (resolved) return resolved;
+	}
+	return Bun.which("rg");
+}
+
+function isBinaryBuffer(buf: Uint8Array): boolean {
+	const limit = Math.min(buf.length, 4096);
+	for (let i = 0; i < limit; i++) {
+		if (buf[i] === 0) return true;
+	}
+	return false;
+}
 
 export function lineHash(line: string): string {
 	return Number(BigInt(Bun.hash(line.trimEnd())) & 0xffn)
@@ -547,7 +574,7 @@ export function createHelpers(ctx: HelperContext): HelperBundle {
 		rg: async (queries, options = {}) => {
 			const items = Array.isArray(queries) ? queries : [queries];
 			if (items.length === 0) return "";
-			const rgBin = Bun.which("rg");
+			const rgBin = findRgBin();
 
 			const runOne = async (item: string | RgQueryObj): Promise<string> => {
 				const pat = typeof item === "string" ? item : item.pattern;
@@ -596,8 +623,13 @@ export function createHelpers(ctx: HelperContext): HelperBundle {
 							if (rel.split(/[\\/]/).some(p => SKIP_DIRS.has(p))) continue;
 							try {
 								const fullPath = path.join(scanRoot, rel);
+								if (BINARY_EXTS.has(path.extname(fullPath).toLowerCase())) continue;
+								const stat = await fs.promises.stat(fullPath);
+								if (stat.size > MAX_RG_FALLBACK_BYTES) continue;
+								const buf = new Uint8Array(await Bun.file(fullPath).arrayBuffer());
+								if (isBinaryBuffer(buf)) continue;
 								const displayPath = path.relative(ctx.cwd(), fullPath) || rel;
-								const text = await Bun.file(fullPath).text();
+								const text = utf8Decoder.decode(buf);
 								const lines = text.split(/\r?\n/);
 								for (let i = 0; i < lines.length; i++) {
 									if (rx.test(lines[i]!)) {

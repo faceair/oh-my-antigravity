@@ -30,6 +30,10 @@ _BLOCK_COND_RE = re.compile(
 )
 
 
+def _has_runtime() -> bool:
+    return (PLUGIN_ROOT.parent / "runtime" / "plugin.json").is_file() and bool(shutil.which("agy-eval"))
+
+
 def _has_codex_bin() -> bool:
     resolved = _resolve_codex_bin()
     return Path(resolved).is_file() or bool(shutil.which(resolved))
@@ -196,10 +200,18 @@ def _render_conditionals(text: str, flags: dict[str, bool]) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def _adapt_rules_text(text: str, *, is_windows: bool, reviewer_backend: str) -> str:
+def _adapt_rules_text(
+    text: str,
+    *,
+    is_windows: bool,
+    reviewer_backend: str,
+    has_runtime: bool = True,
+) -> str:
     flags = {
         "reviewer_codex": reviewer_backend != "builtin",
         "reviewer_builtin": reviewer_backend == "builtin",
+        "runtime": has_runtime,
+        "no_runtime": not has_runtime,
         "windows": is_windows,
         "posix": not is_windows,
     }
@@ -249,6 +261,7 @@ def main() -> None:
         rules_text,
         is_windows=(os.name == "nt"),
         reviewer_backend=_resolve_reviewer_backend(),
+        has_runtime=_has_runtime(),
     )
 
     _mark_injected(conversation_id, epoch)

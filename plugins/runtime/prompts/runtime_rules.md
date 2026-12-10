@@ -11,7 +11,7 @@ Each conversation runs in its own persistent **Bun JS subprocess**:
 - Supports `%load <path>`, `%bun add <pkg>`, and `env(key, val?)`.
 
 ### Invocation & Output Conventions
-- **Run**: <!-- if:posix -->`agy-eval [-t sec] [--reset] <<'EOF' ... EOF`<!-- endif --><!-- if:windows -->`@' ... '@ | agy-eval [-t sec] [--reset]`<!-- endif --> (or `agy-eval -c "code"`).
+- **Run**: <!-- if:posix -->`agy-eval [-t sec] [--reset] <<'EOF' ... EOF`<!-- endif --><!-- if:windows -->`$OutputEncoding = [Text.UTF8Encoding]::new($false); @' ... '@ | agy-eval [-t sec] [--reset]`<!-- endif --> (or `agy-eval -c "code"`).
 - **Control**: `agy-eval status | close [--all]<!-- if:browser --> | install-relay<!-- endif -->`.
 - **Return values**: All canonical helpers below return plain formatted strings (except `glob`, which returns `string[]`). Return strings or `{ syms, refs }` objects directly for clean multi-section output—avoid `JSON.stringify()` on multiline helper strings since it escapes newlines. Returned images are saved to a temp dir as `[image saved: /path]`.
 - **Output budget (< 9 KB per return)**: `run_command` truncates stdout at ~10 KB. Never dump raw wide `rg` results or multiple full files; filter/aggregate in JS before returning. If an output is still truncated to `steps/N/output.txt`, recover it in one shot via `read_file` (up to 46 KB / 800 lines, preserving all `line#hh|` anchors) or filter it in JS via `read(".../output.txt")` instead of re-running the command.

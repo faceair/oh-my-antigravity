@@ -64,7 +64,7 @@ FILE_EDIT_TOOLS = {
 EVAL_EDIT_RE = re.compile(r"\b(?:editMany|write|lsp\.rename)\s*\(")
 READONLY_BRIEF_RE = re.compile(r"\bread[- ]?only\b|只读", re.IGNORECASE)
 REVIEWER_CMD_RE = re.compile(
-    r"\A\s*(?:agy-reviewer(?:\.cmd|\.py)?(?:\s|$)|@'[\s\S]*?\n'@\s*\|\s*agy-reviewer(?:\.cmd|\.py)?(?:\s|$))"
+    r"\A\s*(?:agy-reviewer(?:\.cmd|\.py)?(?:\s|$)|(?:\$OutputEncoding\s*=\s*[^;\n]+;\s*)?@'[\s\S]*?\n'@\s*\|\s*agy-reviewer(?:\.cmd|\.py)?(?:\s|$))"
 )
 CONV_ID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
 

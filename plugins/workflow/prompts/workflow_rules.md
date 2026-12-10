@@ -22,7 +22,7 @@
 ## Subagents & `reviewer` Gate
 
 ### 1. Delegation (`worker` + `flash`)
-Main stays on the primary model for design, shared contracts, diff verification, and triage; keep single-file edits under ~30 lines inline. Workers have full `agy-eval` + `lsp` access, so briefs only need domain context and settled contracts—not pasted file dumps.
+Main stays on the primary model for design, shared contracts, diff verification, and triage; keep single-file edits under ~30 lines inline. <!-- if:runtime -->Workers have full `agy-eval` + `lsp` access, so briefs only need domain context and settled contracts—not pasted file dumps.<!-- endif --><!-- if:no_runtime -->Briefs only need domain context, target paths, and settled contracts—not pasted file dumps.<!-- endif -->
 
 - **Maximize Parallelism**:
   - Optimize for shortest wall-clock completion: fan out all independent investigation, implementation, or verification slices concurrently via `invoke_subagent(TypeName: "worker", Model: "flash")` in one turn instead of serializing into artificial waves.
@@ -49,7 +49,7 @@ Keep the implementation turn focused solely on building and verifying. After any
   - Also use early (`-m design`) for competing designs, or mid-flight (`-m triage`) after 2 failed fix attempts.
 <!-- if:reviewer_codex -->
 - **How to Call (Event-Driven Background Tasks)**:
-  - Launch <!-- if:posix -->`agy-reviewer [-m design|review|triage] <<'EOF' ... EOF`<!-- endif --><!-- if:windows -->`@' ... '@ | agy-reviewer [-m design|review|triage]`<!-- endif --> via `run_command(..., WaitMsBeforeAsync=500)`. Zero flags are required (`cwd` and conversation history are auto-detected from env), and exit **automatically wakes Main**—never poll in a loop.
+  - Launch <!-- if:posix -->`agy-reviewer [-m design|review|triage] <<'EOF' ... EOF`<!-- endif --><!-- if:windows -->`$OutputEncoding = [Text.UTF8Encoding]::new($false); @' ... '@ | agy-reviewer [-m design|review|triage]`<!-- endif --> via `run_command(..., WaitMsBeforeAsync=500)`. Zero flags are required (`cwd` and conversation history are auto-detected from env), and exit **automatically wakes Main**—never poll in a loop.
   - Include in stdin: user intent, hard constraints, non-goals, diff / `file:line` scope, and verification output.
   - For multi-subsystem or multi-risk changes, launch multiple parallel `run_command(WaitMsBeforeAsync=500)` calls (one per slice, overlapping files where needed to catch cross-boundary seams) so each slice wakes Main independently. Use `manage_task(status|kill)` to inspect or cancel running reviews. If `agy-reviewer` fails because Codex CLI is unavailable or unauthenticated, fall back to `invoke_subagent(TypeName: "reviewer", Role: "Independent Reviewer", Prompt: "...")`.
 <!-- endif -->
@@ -63,7 +63,7 @@ Keep the implementation turn focused solely on building and verifying. After any
   - Main owns final decisions and **independently re-grades reviewer severity**.
   - Actively push back on over-defensive findings (hypothetical or unreachable edge cases, redundant boundary checks, speculative fallbacks/shims, or heavy plumbing dressed up as `P1`).
   - Fix only real core-path, data, funds, or security defects—and cheap, realistic edge cases with the minimal local guard. Reject findings whose complexity outweighs their impact without chasing a rubber-stamp `APPROVE`.
-  - Re-verify accepted `P0–P1` fixes via <!-- if:reviewer_codex --><!-- if:posix -->`agy-reviewer -r <session_id> <<'EOF' ... EOF`<!-- endif --><!-- if:windows -->`@' ... '@ | agy-reviewer -r <session_id>`<!-- endif --> (`WaitMsBeforeAsync=500`)<!-- endif --><!-- if:reviewer_builtin -->`send_message` to the same `reviewer` subagent<!-- endif --> and close the gate once only rejected items or unactioned `P2`s remain.
+  - Re-verify accepted `P0–P1` fixes via <!-- if:reviewer_codex --><!-- if:posix -->`agy-reviewer -r <session_id> <<'EOF' ... EOF`<!-- endif --><!-- if:windows -->`$OutputEncoding = [Text.UTF8Encoding]::new($false); @' ... '@ | agy-reviewer -r <session_id>`<!-- endif --> (`WaitMsBeforeAsync=500`)<!-- endif --><!-- if:reviewer_builtin -->`send_message` to the same `reviewer` subagent<!-- endif --> and close the gate once only rejected items or unactioned `P2`s remain.
 - **Stop-Time Goal Audit**: Separate from code review, a Stop hook automatically audits file-editing turns against the user's original requirements, verification evidence, and review-gate compliance (worker self-review + external reviewer) once no `update_steps` remain pending/in-progress.
 
 ### 4. Delivery & Commit Boundary

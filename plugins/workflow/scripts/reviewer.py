@@ -283,6 +283,8 @@ def run_codex(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             env=_build_subprocess_env(),
             cwd=cwd,
             start_new_session=(os.name != "nt"),

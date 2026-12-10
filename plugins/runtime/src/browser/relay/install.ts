@@ -151,6 +151,33 @@ function launcherScript(bunBin: string, entryPath: string, stateDir: string): st
 	].join("\n");
 }
 
+const CHROMIUM_WIN32_REGISTRY_ROOTS: readonly string[] = [
+	"HKCU\\Software\\Google\\Chrome",
+	"HKCU\\Software\\Microsoft\\Edge",
+	"HKCU\\Software\\BraveSoftware\\Brave-Browser",
+	"HKCU\\Software\\Chromium",
+];
+
+async function runReg(args: readonly string[]): Promise<number> {
+	const proc = Bun.spawn(["reg.exe", ...args], {
+		stdin: "ignore",
+		stdout: "ignore",
+		stderr: "ignore",
+		windowsHide: true,
+	});
+	return proc.exited;
+}
+
+async function registerWindowsNativeMessagingHosts(manifestPath: string): Promise<void> {
+	for (const root of CHROMIUM_WIN32_REGISTRY_ROOTS) {
+		const hostKey = `${root}\\NativeMessagingHosts\\${NATIVE_HOST}`;
+		const rc = await runReg(["add", hostKey, "/ve", "/t", "REG_SZ", "/d", manifestPath, "/f"]);
+		if (rc !== 0) {
+			throw new Error(`Failed to register Windows Native Messaging host at ${hostKey} (exit=${rc})`);
+		}
+	}
+}
+
 /**
  * Install the standalone Chrome MV3 Relay extension and its Native Messaging Host registration.
  */
@@ -206,10 +233,17 @@ export async function installBrowserRelay(options: InstallBrowserRelayOptions): 
 	)}\n`;
 
 	const manifestsWritten: string[] = [];
-	for (const hostDir of hostDirs) {
-		const target = path.join(hostDir, `${NATIVE_HOST}.json`);
+	if (process.platform === "win32" && options.nativeHostsDirs === undefined) {
+		const target = path.join(relayStateDir, `${NATIVE_HOST}.json`);
 		await writeFileAtomically(target, manifestContent);
 		manifestsWritten.push(target);
+		await registerWindowsNativeMessagingHosts(target);
+	} else {
+		for (const hostDir of hostDirs) {
+			const target = path.join(hostDir, `${NATIVE_HOST}.json`);
+			await writeFileAtomically(target, manifestContent);
+			manifestsWritten.push(target);
+		}
 	}
 
 	const instructions = [

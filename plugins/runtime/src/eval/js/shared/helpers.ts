@@ -224,6 +224,7 @@ export function createHelpers(ctx: HelperContext): HelperBundle {
 			stdin: options.input !== undefined ? new Blob([options.input]) : "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
+			windowsHide: true,
 		});
 
 		let timedOut = false;
@@ -589,7 +590,7 @@ export function createHelpers(ctx: HelperContext): HelperBundle {
 					const argv = [rgBin, "--no-heading", "--with-filename", "--line-number", "--color=never"];
 					if (globFilter) argv.push("-g", globFilter);
 					argv.push(...extraFlags, pat, ...searchPaths);
-					const proc = Bun.spawn(argv, { cwd: ctx.cwd(), stdout: "pipe", stderr: "pipe" });
+					const proc = Bun.spawn(argv, { cwd: ctx.cwd(), stdout: "pipe", stderr: "pipe", windowsHide: true });
 					const [rc, stdout, stderr] = await Promise.all([
 						proc.exited,
 						new Response(proc.stdout).text(),

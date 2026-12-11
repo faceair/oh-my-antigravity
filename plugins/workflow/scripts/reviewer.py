@@ -24,9 +24,9 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from dehydrate_transcript import extract_conversation_history  # noqa: E402
+from transcript import extract_conversation_history  # noqa: E402
 
-DEHYDRATOR_PATH = Path(__file__).resolve().parent / "dehydrate_transcript.py"
+TRANSCRIPT_SCRIPT = Path(__file__).resolve().parent / "transcript.py"
 
 
 def _resolve_codex_bin() -> str:
@@ -283,7 +283,7 @@ def cmd_start(ns: argparse.Namespace) -> dict[str, Any]:
         history = extract_conversation_history(transcript_path)
         if history:
             sections.append(
-                f'<conversation_history transcript_path="{transcript_path}" dehydrator="python3 {DEHYDRATOR_PATH} {transcript_path} [--turn|--calls|--step N --full]">\n'
+                f'<conversation_history transcript_path="{transcript_path}" transcript_tool="python3 {TRANSCRIPT_SCRIPT} {transcript_path} [--turn|--calls|--step N --full]">\n'
                 f"{history}\n"
                 f"</conversation_history>"
             )

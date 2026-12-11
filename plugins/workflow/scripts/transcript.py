@@ -137,7 +137,7 @@ def load_rows(transcript_path: Path) -> list[dict[str, Any]]:
 def extract_conversation_history(transcript_path: str | Path, max_chars: int = 7000) -> str:
     """Distill User + final Assistant replies from transcript.jsonl within max_chars.
 
-    Shared by `reviewer.py` (`agy-reviewer`) and goal-audit hooks so both paths use
+    Shared by `reviewer.py` (`agy-reviewer`) and `goal_audit.py` so both paths use
     one transcript parser. Preserves the opening exchange plus as many recent turns as fit.
     """
     rows = load_rows(Path(transcript_path))

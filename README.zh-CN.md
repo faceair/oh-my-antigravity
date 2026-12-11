@@ -87,25 +87,27 @@ return { doc, hosts, axTree };
 
 ---
 
-### 🛡️ 3. 极速并行 `flash` 子代理 + 减法自检 + 异构 Codex 独立审查
+### 🛡️ 3. 轻量流程编排 + 按需加载 `code-design` 设计技能 + 异构 Codex 把关
+常驻规则只管纯粹的工程流程编排（问答、排障、运维零多余负担），通用架构与代码风格拆为独立的 `code-design` 技能，并自动兼容你本地的领域技能——在派单首轮零额外轮次同步给每个并发 Worker，合流后再由主模型全局收口。
 
-#### 我们的调度与双重把关是怎么运作的？
-1. **按文件租约全并发（默认 `flash` 档位——落地更快、极省额度）**：主模型只负责顶层设计与边界裁决，把大量读代码、改文件、跑测试的体力活全部并发卸给 **`flash` 档位的轻量 `worker`**——落地速度翻倍，同时省下宝贵的主模型高阶额度（执行并行度与 git 提交解耦，绝不互相等）。
-2. **主控驱动的「减法自检」（Self-Review）**：`worker` 第一回合只专注写完代码跑通测试；汇报后，主模型会单独发一条复审消息，强制 `worker` 对照自己的 `git diff` 做减法自检——拍平单次包装函数、收拢散落状态、删掉死代码与假测试。
-3. **跨模型异步独立裁判（`agy-reviewer`）**：在交付关键改动前，主模型通过原生后台任务并行拉起 `agy-reviewer`（跑完自动事件唤醒主线程，零轮询等待）：
-   - 底层调用只读沙箱模式的 **OpenAI Codex**（⚠️ **需要你自己额外安装并登录 `codex` CLI**），用**完全不同的模型家族**打破同模型自审的思维盲区；
-   - 自动读取并脱水你们的真实聊天记录（防止主模型转述需求时“报喜不报忧”），同时由主模型把关最终裁决，主动挡掉吹毛求疵的“过度防御”建议。
-4. **回合结束目标与交付审计（Stop Hook：`stop_goal_audit`）**：每次**修改了文件**且 `update_steps` 中无未完成步骤的回合结束时自动触发，专门核对“原始需求是否完整交付、改动是否落到真实路径、声称是否有证据、子代理自审与外部审查是否发起”，而非挑代码风格刺：
-   - 自动汇总首轮与近期用户需求、工具活动、最终答复，以及完整的 subagent / `agy-reviewer` 调用参数与回信（包含跨回合到达的异步回信及原始调用）；
-   - `VERDICT: pass` 静默放行，并顺带把本轮沉淀的长期经验/可复用流程静默写入 `memory_store`（纯调研/排障等未改文件的实质性回合仍由 `memory` 的 `stop_autolearn` 兜底）；`VERDICT: gaps` 自动打回主模型补齐缺口，并通过 `codex exec resume` 续审（单轮用户请求最多 `12` 轮，你发下一条新消息后自动清零重新计数）；
-   - 未安装 Codex CLI 或选用 `--reviewer builtin` 时，自动优雅降级为携带同一份完整活动快照引导内置 `reviewer` 子代理核验。
+#### 四角色正交协作流程
+1. **按需对齐设计技能与单轮全并发施工（默认 `flash` 档位）**：
+   - 进入多文件编码或重构时，主模型按需加载内置的 **`code-design`** 技能（及任何匹配的本地/项目技能），先在底层模块定好共享领域类型与可复用原语——把复杂度花在有长期正收益的核心能力与可组合原语上，低频边缘情况仅用 1～2 行校验或安全回退处理，并以高内聚具体类型（`Tell, Don't Ask`、组合优于继承、拒绝空壳类与单实现伪接口）组织代码。
+   - 主模型按互不冲突的文件租约并发派发 **`flash` 档位的轻量 `worker`**，在 Brief 中附上 `Required Skills` 路径；Worker 在**第 1 轮并行读取目标源码的同一批次里顺手读入对应 `SKILL.md`**（`+0` 额外往返轮次），单轮完成构建与验证。
+2. **并行审视窗口：外部单轮抓 Bug（`agy-reviewer`）‖ 主模型全局架构收敛**：
+   - **异构单轮抓 Bug（`agy-reviewer`）**：针对跨模块（`>~150` 行）或核心高风险不变量改动，后台拉起 1 轮只读沙箱 **OpenAI Codex**（⚠️ **需要你自己额外安装并登录 `codex` CLI**），专抓硬核正确性、安全鉴权、跨边界契约与性能缺陷，按问题频率与影响做成比例裁决。
+   - **主模型全量 Diff 结构收敛**：在后台等待窗口内，主模型对照 `code-design`（及项目技能）同步通读全量合流 `git diff`——将跨切片重复逻辑抽成共享可组合原语、把裸基础类型辅助函数与散落 `if flag` 分支收进领域类型方法，并将确认要修的 Bug 一并收入领域模型后，在定稿工作树上跑一次最终全量 QA。
+3. **回合结束轻量交付审计（Stop Hook：`goal_audit`）**：每次**修改了文件**且 `update_steps` 中无未完成步骤的回合结束时自动触发，聚焦核对用户显式诉求无遗漏、最后一次改代码后验证证据新鲜、结论措辞与实测证据一致：
+   - 自动汇总首轮与近期用户需求、工具活动、最终答复，以及完整的 subagent / `agy-reviewer` 调用与回信；
+   - `VERDICT: pass` 静默放行，并顺带把本轮沉淀的长期经验/可复用流程静默写入 `memory_store`（纯调研/排障等未改文件的实质性回合仍由 `memory` 的 `stop_autolearn` 兜底）；`VERDICT: gaps` 自动打回补齐缺口并通过 `codex exec resume` 续审（单轮最多 `2` 轮，发新消息自动清零）；
+   - 未安装 Codex CLI 或选用 `--reviewer builtin` 时，自动优雅降级为携带同一份活动快照引导内置 `reviewer` 子代理核验。
 
 #### 跟 Antigravity 自带的 `/swarm` 和默认 Orchestrator 有什么区别？
 
 | 维度 | Antigravity 自带 `/swarm` | 默认子代理 / `run_workflow` | `oh-my-antigravity` (`workflow`) |
 | :--- | :--- | :--- | :--- |
 | **启动与沟通成本** | **重型公共留言板模式**：需专门进 `/swarm`、配 Coordinator 和 Monitor，多个 Agent 围着留言板发帖盖楼——适合大型开放式探索，日常写代码太重太慢。 | 临时派 `self` 子代理（背着主模型全套臃肿规则，缓存命中差），或每次手写一次性编排脚本。 | **日常对话零门槛直出**：任何普通会话直接并发派发精简 `flash` `worker`（高缓存命中率，且完整享有 `agy-eval` + `lsp`）。 |
-| **质量与审查机制** | 同一模型池里的 Agent 互相讨论。 | 写完即交差，同一个模型自己审自己（同源盲区，容易互相放水或堆砌防御代码）。 | **三道独立关卡**：先强制子代理做**减法自检**，再拉起外部异构 **Codex 代码审查**（`agy-reviewer`），最后在回合结束触发 **Goal & Delivery 交付审计**（`stop_goal_audit`）。 |
+| **质量与审查机制** | 同一模型池里的 Agent 互相讨论。 | 写完即交差，同一个模型自己审自己（同源盲区，容易互相放水或堆砌防御代码）。 | **按专长正交分工**：外部 **Codex 单轮抓 Bug**（`agy-reviewer`）与**主模型全局 KISS/OOP 结构收敛**并行重叠，退出时轻量 **Goal & Delivery 交付审计**（`goal_audit`）。 |
 | **推进速度** | 留言板回合制往返。 | 常被拆成串行批次互相等。 | **依赖图（DAG）最大化并发**：无依赖切片全开，后台审查完自动事件唤醒主线程。 |
 
 ---
@@ -164,7 +166,7 @@ agy-eval status
 > [!TIP]
 > **推荐模型搭配（速度 × 质量 × 额度最优解）：**
 > - **主模型（Main）**：在 Antigravity 中直接选 **`Gemini 4 Neon (Medium)`**——架构判断稳、响应干脆，不会每轮过度思考干等半天；
-> - **编码子代理（`worker`）**：自动走 **`flash`（`Gemini 4 Hydrogen`）**——极速并发落地与自检，不消耗昂贵的主模型额度；
+> - **编码子代理（`worker`）**：自动走 **`flash`（`Gemini 4 Hydrogen`）**——单轮极速并发落地，不消耗昂贵的主模型额度；
 > - **独立审查（`agy-reviewer`）**：后台异步跑 **Codex** 做跨模型家族交叉兜底。
 
 ---
@@ -173,12 +175,11 @@ agy-eval status
 
 ```mermaid
 flowchart LR
-    A["打开任意项目<br/>自动唤醒项目记忆与仓库状态"] --> B["主 Agent"]
-    B -->|1. 按文件租约全并发派发| W["轻量 Flash Worker + agy-eval (LSP & Hashline)"]
-    W -->|2. 主控强制减法自检| B
-    B -->|3. 后台异步异构把关| C["agy-reviewer (需自配 Codex CLI)"]
+    A["打开任意项目<br/>自动唤醒项目记忆与仓库状态"] --> B["主 Agent<br/>共享原语建模 & 全局 KISS/OOP 收敛"]
+    B <-->|1. 按文件租约单轮并发| W["轻量 Flash Worker + agy-eval"]
+    B <-->|2. 单轮异步抓 Bug| C["agy-reviewer (需自配 Codex CLI)"]
     B -->|操作真实 Chrome 与后台桌面应用| R["agy-eval 常驻运行时"]
-    B -->|4. 回合结束目标交付审计| G["stop_goal_audit (放行/打回 & 静默沉淀)"]
+    B -->|3. 回合结束轻量交付审计| G["goal_audit (放行/打回 & 静默沉淀)"]
     G -->|长期经验与项目技能| M["Memory & Repo Skills"]
     S["夜间蒸馏 / 每周瘦身"] -->|越用越精炼| M
 ```
@@ -208,14 +209,14 @@ flowchart LR
 <details>
 <summary><b>3. 配置 Codex CLI（用于 <code>agy-reviewer</code> 异构审查与 Goal Audit）</b></summary>
 
-`agy-reviewer` 与回合结束的目标交付审计（`stop_goal_audit`）依赖你本机自行安装并认证的 OpenAI Codex CLI（以 `codex exec -s read-only` 只读隔离运行）。如需自定义模型、推理档位或审计行为，可在 `~/.zshrc` / `~/.bashrc` 中配置：
+`agy-reviewer` 与回合结束的目标交付审计（`goal_audit`）依赖你本机自行安装并认证的 OpenAI Codex CLI（以 `codex exec -s read-only` 只读隔离运行）。如需自定义模型、推理档位或审计行为，可在 `~/.zshrc` / `~/.bashrc` 中配置：
 ```bash
 export REVIEWER_MODEL="gpt-6.2-sol"         # 改为你本地 Codex 账号支持的模型名
 export REVIEWER_EFFORT="medium"             # low | medium | high | xhigh | max
 
 # 可选：Stop-Time Goal & Delivery Audit 开关与参数
 export WORKFLOW_GOAL_AUDIT="true"           # 设为 false/0 可关闭
-export WORKFLOW_GOAL_AUDIT_MAX_ROUNDS="12"  # 单轮用户请求最大打回轮数（新用户消息自动重置）
+export WORKFLOW_GOAL_AUDIT_MAX_ROUNDS="2"   # 单轮用户请求最大打回轮数（新用户消息自动重置）
 export WORKFLOW_GOAL_AUDIT_EFFORT="medium"  # 默认复用 REVIEWER_EFFORT
 export WORKFLOW_GOAL_AUDIT_TIMEOUT="210"    # 单轮审计超时秒数
 ```

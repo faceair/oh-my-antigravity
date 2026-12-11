@@ -16,7 +16,7 @@ from typing import Any
 
 INJECTED_MARKER = "# Runtime (`agy-eval`)"
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
-RULES_PATH = PLUGIN_ROOT / "prompts" / "runtime_rules.md"
+RULES_PATH = PLUGIN_ROOT / "prompts" / "rules.md"
 CONFIG_PATH = PLUGIN_ROOT / "runtime.json"
 
 

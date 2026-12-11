@@ -1,4 +1,4 @@
-Continue the audit (Round {{roundNum}}/{{maxRounds}}) against the open gaps and original user goals.
+Continue the Goal & Delivery Audit (Round {{roundNum}}/{{maxRounds}}) against the open gaps and original user goals.
 
 {{reviewActivitySection}}
 ## New Activity Since Step {{sinceStep}}
@@ -8,17 +8,10 @@ Continue the audit (Round {{roundNum}}/{{maxRounds}}) against the open gaps and 
 {{finalReply}}
 
 ### Drilldown (if needed)
-- `python3 {{dehydratorScript}} {{transcriptPath}} --since {{sinceStep}}`
-- `python3 {{dehydratorScript}} {{transcriptPath}} --step N --full`
+- `python3 {{transcriptScript}} {{transcriptPath}} --since {{sinceStep}}`
+- `python3 {{transcriptScript}} {{transcriptPath}} --step N --full`
 
 ## Follow-Up Rules
-- Close any gap substantively fixed or backed by concrete evidence; never reopen resolved items or add new criteria.
-- Respect Main's reasoned triage: if Main explicitly maintains a rejection of an over-defensive reviewer finding or non-essential implementation detail with concrete code/evidence (without violating an explicit user goal), accept it (`VERDICT: pass`)—or, if it genuinely requires user sign-off, emit `VERDICT: halt`. NEVER bounce `VERDICT: gaps` repeatedly to force compliance or while asking for user approval (returning `gaps` blocks the turn from reaching the user).
-- For a still-open material gap, state why the last attempt fell short and give a concrete next step instead of repeating prior criticism.
-- Use the same output format (`VERDICT: pass` with optional `CAPTURE:`, `VERDICT: gaps`, or `VERDICT: halt` when blocked on an external/human decision or after repeated zero-progress attempts).
-
-If halting:
-VERDICT: halt
-GAPS:
-- **<open item>**: <unchanged failure and what blocks progress>
-  - Recommended action: <bounded next step or human decision needed>
+- Close any gap substantively fixed or backed by fresh evidence, and report any remaining or newly surfaced material gap under the same materiality bar as Round 1 (never reopen resolved items).
+- **Defer to Main's Explicit Judgment (Per Item)**: If Main has explicitly explained or decided on an item (e.g. proportional fail-closed fallback, rejecting over-defense, noting a constraint, or asking the user), **accept Main's call and close that item**—never bounce `VERDICT: gaps` again over a point Main already addressed.
+- Return `VERDICT: pass` (with optional `CAPTURE:`) once no material gaps remain; otherwise list only the remaining unaddressed items in `GAPS:` under `VERDICT: gaps`.

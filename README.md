@@ -87,26 +87,27 @@ Measured directly on real multi-file Go/TypeScript refactoring sessions in Antig
 
 ---
 
-### 🛡️ 3. Fast Parallel `flash` Workers + Subtraction Self-Review + Cross-Model Codex Gate
-Stop watching a single agent edit files one by one—or trusting a model to grade its own blind spots.
+### 🛡️ 3. Lean Workflow Orchestration + `code-design` Skill + Cross-Model Codex Gate
+Always-on rules stay lean and focused purely on workflow orchestration, while code-style and domain skills load on demand—with zero extra turns—across Main and parallel `flash` workers.
 
-#### How Our Subagent & Review Pipeline Works
-1. **Disjoint-File Parallel Dispatch (`flash` by Default — Faster & Way Cheaper)**: Main focuses purely on architecture and contracts, offloading heavy codebase reads, multi-file edits, and test loops to concurrent **`flash`-tier `worker` subagents**—landing code **2–3× faster** while saving your flagship model quota (decoupling parallel execution from clean per-unit git commits).
-2. **Main-Driven Subtraction Self-Review**: Each worker focuses purely on building and testing first. Once done, Main sends a dedicated follow-up message forcing the worker to audit its own `git diff`—flattening single-use wrappers, co-locating state, and deleting dead code/shims before reporting back.
-3. **Async Cross-Model Reviewer (`agy-reviewer`)**: Before shipping non-trivial changes, Main fires `agy-reviewer` as native background tasks—waking Main automatically on completion:
-   - Runs an isolated, read-only **OpenAI Codex** session (**requires your own `codex` CLI installed & logged in**) so a *different model family* challenges Gemini/Claude's assumptions.
-   - Automatically distills your raw conversation history so requirements lost in Main's summary get caught—while Main actively pushes back on nitpicky, over-defensive `P1` suggestions.
-4. **Stop-Time Goal & Delivery Audit (`stop_goal_audit`)**: Automatically runs when a file-editing turn finishes (with no pending/in-progress `update_steps`) to catch dropped requirements, silent downgrades, unverified claims, or skipped self-review/external review gates:
-   - Inspects your opening & recent user requests, tool activity, final reply, and full subagent / `agy-reviewer` calls and replies (including cross-turn async replies).
-   - `VERDICT: pass` exits silently (and persists any optional durable `CAPTURE:` memories/skills via `memory_store`, while non-editing substantive turns remain covered by `memory`'s `stop_autolearn`); `VERDICT: gaps` bounces Main to close material gaps and resumes the same read-only Codex session via `codex exec resume` (up to `12` rounds per user turn, resetting on the next user message).
-   - When Codex CLI is unavailable or `--reviewer builtin` is selected, degrades cleanly to nudging the built-in `reviewer` subagent once with the same full activity snapshot.
+#### How Our 4-Role Pipeline Works
+1. **Skill Alignment & Parallel Worker Dispatch (`flash` by Default)**:
+   - On coding tasks, Main loads the bundled **`code-design`** skill (plus any matching local or repo skills) to establish shared domain types and reusable primitives up front—keeping KISS complexity budgets (composable primitives for high-value paths, 1–2 line guards/fallbacks for rare edge cases, zero fake interfaces) and high-cohesion OOP (`Tell, Don't Ask`, concrete types & composition) out of non-coding sessions.
+   - Main fans out disjoint file leases to concurrent **`flash`-tier `worker` subagents**, passing `Required Skills` in each brief so workers read the relevant `SKILL.md` **in Turn 1 in parallel alongside target source files** (`+0` extra LLM round-trips) and complete their slice in one build-and-verify pass.
+2. **Parallel Window — Single-Pass Bug Gate (`agy-reviewer`) ‖ Main Whole-Diff Audit**:
+   - **External Bug Hunter (`agy-reviewer`)**: For cross-module (`>~150` lines) or high-risk core changes, Main fires one background pass of read-only **OpenAI Codex** (**requires your own `codex` CLI installed & logged in**) dedicated strictly to concrete correctness, security/auth, contract, and performance bugs, applying proportional triage.
+   - **Main Whole-Diff Consolidation**: Overlapping in parallel while `agy-reviewer` runs, Main audits the unified `git diff` against `code-design` (and active project skills)—factoring cross-slice duplicates into shared primitives, folding scattered flags and field checks onto owning types, absorbing accepted bug fixes into domain methods, and running final QA once on the settled tree.
+3. **Stop-Time Goal & Delivery Audit (`goal_audit`)**: Automatically runs a lightweight final check when a file-editing turn finishes (with no pending/in-progress `update_steps`) to verify explicit user-goal completeness, fresh verification evidence *after* the final edit, and claim–evidence alignment:
+   - Inspects your opening & recent user requests, tool activity, final reply, and subagent / `agy-reviewer` calls and replies.
+   - `VERDICT: pass` exits silently (and persists any optional durable `CAPTURE:` memories/skills via `memory_store`, while non-editing substantive turns remain covered by `memory`'s `stop_autolearn`); `VERDICT: gaps` bounces Main to close material gaps via `codex exec resume` (capped at `2` rounds per user turn, resetting on the next user message).
+   - When Codex CLI is unavailable or `--reviewer builtin` is selected, degrades cleanly to nudging the built-in `reviewer` subagent once with the same activity snapshot.
 
 #### How This Differs from Antigravity's Built-in `/swarm` & Orchestrator
 
 | Dimension | Antigravity `/swarm` | Default Orchestrator / `run_workflow` | `oh-my-antigravity` (`workflow`) |
 | :--- | :--- | :--- | :--- |
 | **Coordination Overhead** | Heavy **shared message board**: requires starting `/swarm`, spawning a monitor, and agents chatting on a public board—great for open-ended brainstorming, slow for daily coding. | Ad-hoc `self` subagents (inheriting bloated main prompts, poor cache hits) or writing custom Python orchestration scripts per task. | **Zero-ceremony daily driver**: works in any normal chat. Lean `flash` workers keep a tiny, cache-friendly prompt and still get full `agy-eval` + `lsp` power. |
-| **Quality Control** | Peer agents debating from the **same model pool**. | Single-pass execution; same model reviews itself (shared blind spots & rubber-stamping). | **Three-stage gate**: forced **subtraction self-review** + **cross-model Codex code review** (`agy-reviewer`) + **Stop-time Goal & Delivery Audit** (`stop_goal_audit`). |
+| **Quality Control** | Peer agents debating from the **same model pool**. | Single-pass execution; same model reviews itself (shared blind spots & rubber-stamping). | **Specialized division of labor**: **single-pass Codex bug hunt** (`agy-reviewer`) overlapped with **Main whole-diff KISS/OOP consolidation** + **Stop-time Goal & Delivery Audit** (`goal_audit`). |
 | **Execution Pacing** | Conversational board turns. | Often serialized into rigid batches/waves. | **DAG max-parallelism**: unblocked slices dispatch immediately; background reviews wake Main reactively with zero polling. |
 
 ---
@@ -165,7 +166,7 @@ agy-eval status
 > [!TIP]
 > **Recommended Model Combo (Speed × Quality × Quota Sweet Spot):**
 > - **Main Agent**: Select **`Gemini 4 Neon (Medium)`** in Antigravity—sharp architectural judgment without sluggish over-thinking delays.
-> - **Subagents (`worker`)**: Automatically run on **`flash` (`Gemini 4 Hydrogen`)**—fast parallel implementation and self-review at a fraction of flagship quota cost.
+> - **Subagents (`worker`)**: Automatically run on **`flash` (`Gemini 4 Hydrogen`)**—fast single-pass parallel implementation at a fraction of flagship quota cost.
 > - **Independent Reviewer (`agy-reviewer`)**: Runs **Codex** asynchronously in the background as a cross-model safety net.
 
 ---
@@ -174,12 +175,11 @@ agy-eval status
 
 ```mermaid
 flowchart LR
-    A["Open Any Project<br/>Auto-Recall Memory & Repo State"] --> B["Main Agent"]
-    B -->|1. Parallel File Leases| W["Lean Flash Workers + agy-eval (LSP & Hashline)"]
-    W -->|2. Forced Subtraction Self-Review| B
-    B -->|3. Async Cross-Model Gate| C["agy-reviewer (Codex CLI)"]
+    A["Open Any Project<br/>Auto-Recall Memory & Repo State"] --> B["Main Agent<br/>Shared Primitives & KISS/OOP Consolidation"]
+    B <-->|1. Parallel File Leases| W["Lean Flash Workers + agy-eval"]
+    B <-->|2. Single-Pass Bug Gate| C["agy-reviewer (Codex CLI)"]
     B -->|Real Chrome & Desktop Apps| R["agy-eval Runtime"]
-    B -->|4. Stop-Time Goal Audit| G["stop_goal_audit (Pass / Bounce & Capture)"]
+    B -->|3. Stop-Time Delivery Audit| G["goal_audit (Pass / Bounce & Capture)"]
     G -->|Durable Lessons| M["Memory & Repo Skills"]
     S["Nightly / Weekly Cleanup"] -->|Distill & Deduplicate| M
 ```
@@ -209,14 +209,14 @@ flowchart LR
 <details>
 <summary><b>3. Configure Codex CLI for <code>agy-reviewer</code> &amp; Goal Audit</b></summary>
 
-`agy-reviewer` and the Stop-time Goal & Delivery Audit (`stop_goal_audit`) shell out to your local OpenAI Codex CLI (`codex exec -s read-only`). Install and authenticate it yourself first, and optionally customize settings in `~/.zshrc` or `~/.bashrc`:
+`agy-reviewer` and the Stop-time Goal & Delivery Audit (`goal_audit`) shell out to your local OpenAI Codex CLI (`codex exec -s read-only`). Install and authenticate it yourself first, and optionally customize settings in `~/.zshrc` or `~/.bashrc`:
 ```bash
 export REVIEWER_MODEL="gpt-6.2-sol"         # model available on your Codex account
 export REVIEWER_EFFORT="medium"             # low | medium | high | xhigh | max
 
 # Optional: Stop-time Goal & Delivery Audit controls
 export WORKFLOW_GOAL_AUDIT="true"           # set to false/0 to disable
-export WORKFLOW_GOAL_AUDIT_MAX_ROUNDS="12"  # max bounce rounds per user turn (resets on next user message)
+export WORKFLOW_GOAL_AUDIT_MAX_ROUNDS="2"   # max bounce rounds per user turn (resets on next user message)
 export WORKFLOW_GOAL_AUDIT_EFFORT="medium"  # defaults to REVIEWER_EFFORT
 export WORKFLOW_GOAL_AUDIT_TIMEOUT="210"    # seconds per audit round
 ```

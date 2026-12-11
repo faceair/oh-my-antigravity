@@ -228,9 +228,9 @@ def main() -> None:
             print("{}")
             return
     else:
-        # On file-editing turns, sibling workflow/stop_goal_audit handles capture silently;
+        # On file-editing turns, sibling workflow/goal_audit handles capture silently;
         # still run Auto-Learn on non-editing substantive turns (research, debugging, ops).
-        workflow_auditor = Path(__file__).resolve().parent.parent.parent / "workflow" / "hooks" / "stop_goal_audit.py"
+        workflow_auditor = Path(__file__).resolve().parent.parent.parent / "workflow" / "hooks" / "goal_audit.py"
         audit_enabled = os.environ.get("WORKFLOW_GOAL_AUDIT", "true").strip().lower() not in ("0", "false", "no", "off")
         if edited_files and workflow_auditor.is_file() and audit_enabled:
             print("{}")

@@ -3,14 +3,14 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "python3 ./hooks/inject_workflow.py",
+        "command": "python3 ./hooks/inject_rules.py",
         "timeout": 10
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "python3 ./hooks/stop_goal_audit.py",
+        "command": "python3 ./hooks/goal_audit.py",
         "timeout": 240
       }
     ]

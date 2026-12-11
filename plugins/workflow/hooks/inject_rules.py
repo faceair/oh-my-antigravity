@@ -14,7 +14,7 @@ from pathlib import Path
 INJECTED_MARKER = "# Engineering Workflow"
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
-RULES_PATH = PLUGIN_ROOT / "prompts" / "workflow_rules.md"
+RULES_PATH = PLUGIN_ROOT / "prompts" / "rules.md"
 CONFIG_PATH = PLUGIN_ROOT / "workflow.json"
 
 if str(SCRIPTS_DIR) not in sys.path:

@@ -134,6 +134,7 @@ export class LspClient {
 			stdin: "pipe",
 			stdout: "pipe",
 			stderr: "pipe",
+			windowsHide: true,
 		});
 		this.#proc = proc;
 

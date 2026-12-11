@@ -143,6 +143,20 @@ function Mirror-Directory {
     }
 }
 
+function Invoke-QuietCheck {
+    param(
+        [Parameter(Mandatory = $true)][scriptblock]$Command
+    )
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Command *> $null
+        return ($LASTEXITCODE -eq 0)
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+}
+
 function Patch-HooksJson {
     param(
         [Parameter(Mandatory = $true)][string]$HooksPath,
@@ -161,7 +175,7 @@ function Patch-HooksJson {
             foreach ($entry in $eventProp.Value) {
                 if ($entry.PSObject.Properties["command"] -and ($entry.command -is [string])) {
                     if ($entry.command.StartsWith("python3 ")) {
-                        $entry.command = $pyCmd + $entry.command.Substring(7)
+                        $entry.command = "$pyCmd -X utf8" + $entry.command.Substring(7)
                     }
                 }
             }
@@ -208,7 +222,7 @@ $MemoryMcpConfig = [ordered]@{
     mcpServers = [ordered]@{
         store = [ordered]@{
             command = $PythonExe
-            args    = @($MemoryServerPath)
+            args    = @("-X", "utf8", $MemoryServerPath)
         }
     }
 }
@@ -248,14 +262,12 @@ if ($SkipRuntime) {
     $OmpSrc = Join-Path $RepoDir "plugins\runtime"
     Push-Location $OmpSrc
     try {
-        & $BunBin install --offline *> $null
-        if ($LASTEXITCODE -ne 0) {
+        if (-not (Invoke-QuietCheck { & $BunBin install --offline })) {
             & $BunBin install
             if ($LASTEXITCODE -ne 0) { throw "bun install failed" }
         }
         if ($ComputerEnabled) {
-            & $CargoBin build --release --offline --manifest-path native/Cargo.toml *> $null
-            if ($LASTEXITCODE -ne 0) {
+            if (-not (Invoke-QuietCheck { & $CargoBin build --release --offline --manifest-path native/Cargo.toml })) {
                 & $CargoBin build --release --manifest-path native/Cargo.toml
                 if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
             }
@@ -342,8 +354,7 @@ if ($SkipRuntime) {
 
     Push-Location $RuntimeDst
     try {
-        & $BunBin install --offline --production *> $null
-        if ($LASTEXITCODE -ne 0) {
+        if (-not (Invoke-QuietCheck { & $BunBin install --offline --production })) {
             & $BunBin install --production
             if ($LASTEXITCODE -ne 0) { throw "bun install --production failed" }
         }

@@ -10,6 +10,7 @@ async function runCommand(cmd: string[], options?: { input?: string }): Promise<
 		stdin: options?.input !== undefined ? new TextEncoder().encode(options.input) : "ignore",
 		stdout: "pipe",
 		stderr: "pipe",
+		windowsHide: true,
 	});
 	const timer = setTimeout(() => {
 		try {

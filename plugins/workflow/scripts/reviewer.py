@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -64,8 +65,62 @@ def _parse_optional_timeout(env_name: str, default: float | None = None) -> floa
 
 
 CODEX_BIN = _resolve_codex_bin()
-DEFAULT_MODEL = os.environ.get("REVIEWER_MODEL", "gpt-6.2-sol")
-DEFAULT_EFFORT = os.environ.get("REVIEWER_EFFORT", "medium")
+_WORKFLOW_CONFIG_PATH = Path(__file__).resolve().parent.parent / "workflow.json"
+
+
+def _load_workflow_config() -> dict[str, Any]:
+    if not _WORKFLOW_CONFIG_PATH.is_file():
+        return {}
+    try:
+        loaded = json.loads(_WORKFLOW_CONFIG_PATH.read_text(encoding="utf-8"))
+        return loaded if isinstance(loaded, dict) else {}
+    except Exception:
+        return {}
+
+
+_WORKFLOW_CONFIG = _load_workflow_config()
+
+
+def _read_user_env_windows(name: str) -> str:
+    """Read HKCU\\Environment on Windows so key/config updates take effect without restarting GUI hosts."""
+    if os.name != "nt":
+        return ""
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            val, _ = winreg.QueryValueEx(key, name)
+            return str(val).strip() if isinstance(val, str) else ""
+    except Exception:
+        return ""
+
+
+def _env_str(name: str) -> str:
+    if os.name == "nt":
+        reg_val = _read_user_env_windows(name)
+        if reg_val:
+            return reg_val
+    return os.environ.get(name, "").strip()
+
+
+def _cfg_str(env_name: str, cfg_key: str, default: str = "") -> str:
+    env_val = _env_str(env_name)
+    if env_val:
+        return env_val
+    cfg_val = _WORKFLOW_CONFIG.get(cfg_key)
+    if isinstance(cfg_val, str) and cfg_val.strip():
+        return cfg_val.strip()
+    return default
+
+
+DEFAULT_MODEL = _cfg_str("REVIEWER_MODEL", "reviewer_model", "gpt-6.2-sol")
+DEFAULT_EFFORT = _cfg_str("REVIEWER_EFFORT", "reviewer_effort", "medium")
+REVIEWER_BASE_URL = _cfg_str("REVIEWER_BASE_URL", "reviewer_base_url", "")
+REVIEWER_API_KEY = _env_str("REVIEWER_API_KEY")
+REVIEWER_WIRE_API = _cfg_str("REVIEWER_WIRE_API", "reviewer_wire_api", "responses")
+REVIEWER_MODEL_CATALOG_JSON = _cfg_str(
+    "REVIEWER_MODEL_CATALOG_JSON", "reviewer_model_catalog_json", ""
+)
 DEFAULT_TIMEOUT: float | None = _parse_optional_timeout("REVIEWER_TIMEOUT_SECONDS", None)
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "agents" / "reviewer.md"
 
@@ -98,6 +153,41 @@ ISOLATION_FLAGS = [
     "--enable",
     "skip_host_skill_discovery",
 ]
+if REVIEWER_BASE_URL and REVIEWER_API_KEY:
+    ISOLATION_FLAGS.extend(
+        [
+            "-c",
+            'model_provider="reviewer"',
+            "-c",
+            'model_providers.reviewer.name="reviewer"',
+            "-c",
+            f"model_providers.reviewer.base_url={json.dumps(REVIEWER_BASE_URL)}",
+            "-c",
+            'model_providers.reviewer.env_key="REVIEWER_API_KEY"',
+            "-c",
+            f"model_providers.reviewer.wire_api={json.dumps(REVIEWER_WIRE_API)}",
+        ]
+    )
+elif REVIEWER_BASE_URL:
+    ISOLATION_FLAGS.extend(["-c", f"openai_base_url={json.dumps(REVIEWER_BASE_URL)}"])
+if REVIEWER_MODEL_CATALOG_JSON:
+    ISOLATION_FLAGS.extend(["-c", f"model_catalog_json={json.dumps(REVIEWER_MODEL_CATALOG_JSON)}"])
+
+
+def _build_subprocess_env() -> dict[str, str]:
+    proc_env = os.environ.copy()
+    if REVIEWER_API_KEY:
+        proc_env["REVIEWER_API_KEY"] = REVIEWER_API_KEY
+    if REVIEWER_BASE_URL:
+        host = (urllib.parse.urlparse(REVIEWER_BASE_URL).hostname or "").lower()
+        if host in ("127.0.0.1", "localhost", "::1"):
+            for key in ("NO_PROXY", "no_proxy"):
+                existing = [v.strip() for v in proc_env.get(key, "").split(",") if v.strip()]
+                for item in ("127.0.0.1", "localhost"):
+                    if item not in existing:
+                        existing.append(item)
+                proc_env[key] = ",".join(existing)
+    return proc_env
 
 
 def _resolve_transcript_path(explicit: str | None) -> str | None:
@@ -193,6 +283,7 @@ def run_codex(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            env=_build_subprocess_env(),
             cwd=cwd,
             start_new_session=(os.name != "nt"),
         )

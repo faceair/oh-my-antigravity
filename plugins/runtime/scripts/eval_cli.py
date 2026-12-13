@@ -133,6 +133,23 @@ def _spawn_daemon(state_dir: Path) -> None:
     log_path = state_dir / "daemon.log"
     bun_bin = _find_bun()
     env = {**os.environ, "OMP_RUNTIME_STATE_DIR": str(state_dir)}
+    if os.name == "nt":
+        target_key = next((k for k in env if k.upper() == "NO_PROXY"), "NO_PROXY")
+        existing = [v.strip() for v in env.get(target_key, "").split(",") if v.strip()]
+        if "*" not in existing:
+            for item in ("127.0.0.1", "localhost"):
+                if item not in existing:
+                    existing.append(item)
+            env[target_key] = ",".join(existing)
+    else:
+        for key in ("NO_PROXY", "no_proxy"):
+            existing = [v.strip() for v in env.get(key, "").split(",") if v.strip()]
+            if "*" in existing:
+                continue
+            for item in ("127.0.0.1", "localhost"):
+                if item not in existing:
+                    existing.append(item)
+            env[key] = ",".join(existing)
     if _use_tcp():
         env["OMP_RUNTIME_TRANSPORT"] = "tcp"
     popen_kwargs: dict[str, Any] = {

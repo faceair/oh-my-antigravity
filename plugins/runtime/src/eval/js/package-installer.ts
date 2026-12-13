@@ -84,6 +84,7 @@ export async function installJsPackages(options: {
 				stdin: "ignore",
 				stdout: "pipe",
 				stderr: "pipe",
+				windowsHide: true,
 			});
 
 			const onAbort = () => {

@@ -577,6 +577,7 @@ function spawnBunWorker(cwd: string): JsEvalWorkerHandle {
 		stdin: "ignore",
 		stdout: "ignore",
 		stderr: "pipe",
+		windowsHide: true,
 		ipc(message) {
 			for (const handler of handlers) {
 				handler(message as WorkerOutbound);

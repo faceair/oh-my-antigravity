@@ -569,7 +569,8 @@ def _format_feedback(gaps: str, *, round_num: int, max_rounds: int) -> str:
         "- Genuine omission or missing local verification: implement/verify it with the smallest sufficient change.\n"
         "- Overstated claim only (requirement itself is met): narrow the claim to match actual evidence.\n"
         "- Intentional decision, over-defense, or physical/architectural constraint: state your decision and concrete rationale briefly—the auditor defers to Main's explicit judgment.\n"
-        "- Unknown production/business prerequisite or conflicting constraints: do NOT build speculative defenses; present the decision clearly to the user."
+        "- Unknown production/business prerequisite or conflicting constraints: do NOT build speculative defenses; present the decision clearly to the user.\n"
+        "- Reply delta only: the user already saw your previous message; state only the fix, narrowed claim, or fresh verification evidence—do NOT repeat unchanged sections, full drafts, or full reports."
     )
 
 
@@ -601,7 +602,8 @@ def _format_builtin_fallback(
         f"- Transcript commands: `{transcript_cmd} --users --full` and `{window_cmd}`\n"
         "- Check for dropped requirements, silent downgrades, stale/missing verification after the last edit, overstated claims, and (only for wide cross-module or high-risk core changes) missing single-pass external reviewer gate; tell the auditor its findings will be returned directly to the main agent as follow-up feedback and to end with `VERDICT: pass` or `VERDICT: gaps`.\n"
         f"- If material gaps are found, fix them and re-audit with the same `reviewer` subagent via `send_message` (up to {max_rounds} rounds) until pass or genuine blocker.\n"
-        "- On pass, default to no capture; persist via `memory_store` (`learn` / `manage_skill`) ONLY if the auditor surfaces signal passing all three checks: (1) durable beyond one-off SHAs/numbers/session state, (2) changes future behavior without restating code/`AGENTS.md`/skills, and (3) cannot yet be enforced mechanically via types/lint/tests (prefer updating an existing skill over duplicating into `learned.md`)."
+        "- On pass, default to no capture; persist via `memory_store` (`learn` / `manage_skill`) ONLY if the auditor surfaces signal passing all three checks: (1) durable beyond one-off SHAs/numbers/session state, (2) changes future behavior without restating code/`AGENTS.md`/skills, and (3) cannot yet be enforced mechanically via types/lint/tests (prefer updating an existing skill over duplicating into `learned.md`).\n"
+        "- Reply delta only: the user already saw your previous message; state only new fixes, narrowed claims, or fresh verification evidence (or a brief confirmation if nothing changed)—do NOT repeat unchanged sections."
         f"{activity_block}"
     )
 

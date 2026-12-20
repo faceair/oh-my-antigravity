@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 INJECTED_MARKER = "# Engineering Workflow"
-DEFAULT_WORKER_MODEL = "Gemini Helium (High)"
+DEFAULT_WORKER_MODEL = "Gemini Helium (XHigh)"
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
 RULES_PATH = PLUGIN_ROOT / "prompts" / "rules.md"

@@ -19,7 +19,7 @@ DISABLE_BROWSER=0
 DISABLE_COMPUTER=0
 REVIEWER_MODE="auto"
 WORKER_MODEL=""
-DEFAULT_WORKER_MODEL="Gemini Helium (High)"
+DEFAULT_WORKER_MODEL="Gemini Helium (XHigh)"
 
 usage() {
   cat <<EOF

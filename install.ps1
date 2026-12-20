@@ -52,7 +52,7 @@ Options:
   -NoComputer         Disable native desktop computer use in the runtime plugin (skips Rust/Cargo build)
   -Reviewer <mode>    Reviewer backend: auto (default; Codex CLI if installed, else built-in
                       reviewer subagent), codex, or builtin
-  -WorkerModel <name> Worker subagent model (default: Gemini Helium (High); preserves
+  -WorkerModel <name> Worker subagent model (default: Gemini Helium (XHigh); preserves
                       existing workflow.json value when omitted)
   -SkipRuntime        Skip building and installing the runtime plugin
   -WithAutomations    Also install scheduled automation templates (memory-consolidate,
@@ -240,7 +240,7 @@ Write-Utf8NoBom `
     -Path (Join-Path $LocalBinDir "agy-reviewer.cmd") `
     -Content "@echo off`r`nsetlocal`r`nset PYTHONUTF8=1`r`n`"$PythonExe`" `"$ReviewerScript`" %*`r`n"
 $WorkflowConfigPath = Join-Path $PluginsDir "workflow\workflow.json"
-$DefaultWorkerModel = "Gemini Helium (High)"
+$DefaultWorkerModel = "Gemini Helium (XHigh)"
 $WorkflowConfig = [ordered]@{}
 if (Test-Path $WorkflowConfigPath) {
     try {

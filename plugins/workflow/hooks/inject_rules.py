@@ -12,16 +12,20 @@ import tempfile
 from pathlib import Path
 
 INJECTED_MARKER = "# Engineering Workflow"
-DEFAULT_WORKER_MODEL = "Gemini Helium (XHigh)"
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
 RULES_PATH = PLUGIN_ROOT / "prompts" / "rules.md"
-CONFIG_PATH = PLUGIN_ROOT / "workflow.json"
 
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from reviewer import _env_str, _resolve_codex_bin  # noqa: E402
+from workflow_config import (  # noqa: E402
+    CONFIG_PATH,
+    DEFAULT_WORKER_MODEL,
+    load_workflow_config,
+    resolve_reviewer_backend,
+    resolve_worker_model,
+)
 
 _INLINE_COND_RE = re.compile(
     r"<!--\s*if:([A-Za-z0-9_]+)\s*-->((?:(?!<!--\s*if:|<!--\s*endif\s*-->)[\s\S])*?)<!--\s*endif\s*-->"
@@ -33,45 +37,6 @@ _BLOCK_COND_RE = re.compile(
 
 def _has_runtime() -> bool:
     return (PLUGIN_ROOT.parent / "runtime" / "plugin.json").is_file() and bool(shutil.which("agy-eval"))
-
-
-def _has_codex_bin() -> bool:
-    resolved = _resolve_codex_bin()
-    return Path(resolved).is_file() or bool(shutil.which(resolved))
-
-
-def _load_workflow_config() -> dict:
-    if not CONFIG_PATH.is_file():
-        return {}
-    try:
-        loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        return loaded if isinstance(loaded, dict) else {}
-    except Exception:
-        return {}
-
-
-def _resolve_reviewer_backend(cfg: dict) -> str:
-    mode = _env_str("WORKFLOW_REVIEWER").lower()
-    if mode not in ("auto", "codex", "builtin"):
-        mode = "auto"
-        cfg_mode = str(cfg.get("reviewer") or "").strip().lower()
-        if cfg_mode in ("auto", "codex", "builtin"):
-            mode = cfg_mode
-    if mode == "builtin":
-        return "builtin"
-    if mode == "codex":
-        return "codex"
-    return "codex" if _has_codex_bin() else "builtin"
-
-
-def _resolve_worker_model(cfg: dict) -> str:
-    env_val = _env_str("WORKFLOW_WORKER_MODEL")
-    if env_val:
-        return env_val
-    cfg_val = cfg.get("worker_model")
-    if isinstance(cfg_val, str) and cfg_val.strip():
-        return cfg_val.strip()
-    return DEFAULT_WORKER_MODEL
 
 
 def _state_path() -> Path:
@@ -88,46 +53,28 @@ def _is_parent_agent_message(obj: dict) -> bool:
     return body.startswith("[Message]") and "sender=" in body[:160]
 
 
-def _is_user_session(transcript_path: str | None, last_user_input: str | None = None) -> bool:
-    """Return True for top-level user sessions; False for subagents started by a parent message."""
-    if isinstance(transcript_path, str) and transcript_path.strip():
-        p = Path(transcript_path.strip())
-        if p.is_file() and p.stat().st_size > 0:
-            try:
-                with p.open("r", encoding="utf-8", errors="replace") as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            obj = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if not isinstance(obj, dict):
-                            continue
-                        if _is_parent_agent_message(obj):
-                            return False
-                        if obj.get("type") == "USER_INPUT":
-                            return True
-                return False
-            except OSError:
-                pass
-    return bool(isinstance(last_user_input, str) and last_user_input.strip())
-
-
-def _transcript_epoch_state(transcript_path: str | None, marker: str) -> tuple[int, bool]:
-    """Return (checkpoint_count, has_marker_after_last_checkpoint) from transcript.jsonl."""
+def _scan_transcript(
+    transcript_path: str | None,
+    marker: str | None,
+    last_user_input: str | None = None,
+) -> tuple[int, bool, bool]:
+    """Single-pass scan returning (checkpoints, has_marker_after_last_checkpoint, is_user_session)."""
+    fallback_user = bool(isinstance(last_user_input, str) and last_user_input.strip())
     if not isinstance(transcript_path, str) or not transcript_path.strip():
-        return 0, False
+        return 0, False, fallback_user
     p = Path(transcript_path.strip())
-    if not p.is_file():
-        return 0, False
+    if not p.is_file() or p.stat().st_size == 0:
+        return 0, False, fallback_user
+
     checkpoints = 0
     has_marker = False
+    is_user: bool | None = None
     try:
         with p.open("r", encoding="utf-8", errors="replace") as f:
             for line in f:
-                if '"CHECKPOINT"' not in line and '"SYSTEM_MESSAGE"' not in line:
+                want_epoch = marker is not None and ('"CHECKPOINT"' in line or '"SYSTEM_MESSAGE"' in line)
+                want_session = is_user is None and ('"SYSTEM_MESSAGE"' in line or '"USER_INPUT"' in line)
+                if not want_epoch and not want_session:
                     continue
                 try:
                     obj = json.loads(line)
@@ -136,14 +83,27 @@ def _transcript_epoch_state(transcript_path: str | None, marker: str) -> tuple[i
                 if not isinstance(obj, dict):
                     continue
                 step_type = obj.get("type")
-                if step_type == "CHECKPOINT":
-                    checkpoints += 1
-                    has_marker = False
-                elif step_type == "SYSTEM_MESSAGE" and marker in str(obj.get("content") or ""):
-                    has_marker = True
+                if is_user is None:
+                    if _is_parent_agent_message(obj):
+                        is_user = False
+                    elif step_type == "USER_INPUT":
+                        is_user = True
+                    if marker is None and is_user is not None:
+                        break
+                if marker is not None:
+                    if step_type == "CHECKPOINT":
+                        checkpoints += 1
+                        has_marker = False
+                    elif step_type == "SYSTEM_MESSAGE" and marker in str(obj.get("content") or ""):
+                        has_marker = True
     except OSError:
-        pass
-    return checkpoints, has_marker
+        return 0, False, fallback_user
+    return checkpoints, has_marker, bool(is_user)
+
+
+def _is_user_session(transcript_path: str | None, last_user_input: str | None = None) -> bool:
+    """Return True for top-level user sessions; False for subagents started by a parent message."""
+    return _scan_transcript(transcript_path, None, last_user_input)[2]
 
 
 def _epoch_key(conversation_id: str, epoch: int) -> str:
@@ -243,7 +203,7 @@ def main() -> None:
 
     conversation_id = payload.get("conversationId")
     transcript_path = payload.get("transcriptPath")
-    epoch, has_marker = _transcript_epoch_state(transcript_path, INJECTED_MARKER)
+    epoch, has_marker, is_user = _scan_transcript(transcript_path, INJECTED_MARKER, payload.get("lastUserInput"))
 
     # On initial epoch (no compaction yet), only inject on invocationNum == 0.
     # After compaction (epoch > 0), allow immediate re-injection even mid-turn.
@@ -251,34 +211,24 @@ def main() -> None:
         print("{}")
         return
 
-    if _already_injected(conversation_id, epoch, has_marker):
-        print("{}")
-        return
-
-    if not _is_user_session(transcript_path, payload.get("lastUserInput")):
-        print("{}")
-        return
-
-    if not RULES_PATH.is_file():
+    if _already_injected(conversation_id, epoch, has_marker) or not is_user:
         print("{}")
         return
 
     try:
         rules_text = RULES_PATH.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
-        print("{}")
-        return
-
+        rules_text = ""
     if not rules_text:
         print("{}")
         return
 
-    cfg = _load_workflow_config()
+    cfg = load_workflow_config(CONFIG_PATH)
     rules_text = _adapt_rules_text(
         rules_text,
         is_windows=(os.name == "nt"),
-        reviewer_backend=_resolve_reviewer_backend(cfg),
-        worker_model=_resolve_worker_model(cfg),
+        reviewer_backend=resolve_reviewer_backend(cfg, config_path=CONFIG_PATH),
+        worker_model=resolve_worker_model(cfg, config_path=CONFIG_PATH),
         has_runtime=_has_runtime(),
     )
 

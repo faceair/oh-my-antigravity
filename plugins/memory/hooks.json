@@ -6,13 +6,6 @@
         "command": "python3 ./hooks/session_start.py",
         "timeout": 10
       }
-    ],
-    "Stop": [
-      {
-        "type": "command",
-        "command": "python3 ./hooks/stop_autolearn.py",
-        "timeout": 10
-      }
     ]
   }
 }

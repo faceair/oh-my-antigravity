@@ -22,14 +22,12 @@ Two-phase offline memory consolidation over `~/.gemini/memory/` so project memor
    - Preserve exact names, file paths, ports, versions, flags, and commands verbatim.
 4. **Redact Secrets**:
    - Strip API keys, tokens, passwords, cookies, and private credentials before writing any memory file.
-5. **No Unbounded Logs**:
-   - Do not append to `raw_memories.md` (delete legacy `raw_memories.md` if present).
 
 ## Steps
 
 ### 1. Collect Pending Sessions & Prune Missing Projects
 ```bash
-python3 ~/.gemini/config/plugins/memory/skills/memory-consolidate/scripts/prepare_consolidation.py --prune-missing
+python3 ~/.gemini/config/plugins/memory/skills/memory-consolidate/scripts/prepare_consolidation.py --min-idle-hours 1 --prune-missing
 ```
 - Automatically removes memories for `/tmp` or deleted workspaces (`prunedProjects`).
 - If `projects` is empty, report any `prunedProjects` (or `"No pending sessions to consolidate"`) and stop.
@@ -56,7 +54,6 @@ For each affected project `<name>` under `~/.gemini/memory/projects/<name>/`:
    - Absorb durable lessons from `learned.md` into `MEMORY.md`.
    - Remove entries in `learned.md` that are **superseded, contradictory, already enforced by code/lint/`AGENTS.md`, or cleanly captured in `MEMORY.md`**, keeping only recent, still-valid, high-signal lessons that aren't redundant (never blindly wipe active user preferences or unabsorbed recent lessons).
    - When the same mistake class recurs across **2+ distinct sessions** (count distinct sessions from transcripts, using `learned.md` as leads—multiple records of the same incident across a transcript and `learned.md` count as 1), flag it under `## Invariants & Pitfalls` as a candidate to **sink into architecture, types, lint, or tests** instead of adding more prose.
-   - If `raw_memories.md` exists, delete it so stale raw dumps do not accumulate.
 
 ### 4. Advance Watermark
 ```bash

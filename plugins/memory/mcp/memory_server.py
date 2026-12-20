@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency stdio MCP server exposing `learn` and `manage_skill` with OMP-grade guardrails."""
+"""Zero-dependency stdio MCP server exposing `learn` and `manage_skill` with secret redaction and scope guardrails."""
 
 from __future__ import annotations
 
@@ -8,14 +8,13 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any
 
 HOOKS_DIR = Path(__file__).resolve().parent.parent / "hooks"
 sys.path.insert(0, str(HOOKS_DIR))
-from common import get_memory_root, resolve_project_dir  # noqa: E402
+from common import atomic_write, get_memory_root, resolve_project_dir  # noqa: E402
 
 GLOBAL_SKILLS_DIR = Path(
     os.environ.get(
@@ -33,23 +32,21 @@ SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MANAGED_BY = "oh-my-antigravity"
 MANAGED_BY_RE = re.compile(r"^\s*managed-by:\s*['\"]?oh-my-antigravity['\"]?\s*$", re.MULTILINE)
 
-SECRET_PATTERNS = [
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
-    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"\bBearer\s+[A-Za-z0-9._-]{16,}\b", re.IGNORECASE),
-]
+SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"), "[REDACTED]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"), "[REDACTED]"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"), "[REDACTED]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED]"),
+    (re.compile(r"\bBearer\s+[A-Za-z0-9._-]{16,}\b", re.IGNORECASE), "Bearer [REDACTED]"),
+)
 
-WRITE_LOCK = threading.Lock()
 FILE_LOCK = threading.Lock()
 
 
 def send_json(payload: dict[str, Any]) -> None:
     line = json.dumps(payload, ensure_ascii=False)
-    with WRITE_LOCK:
-        sys.stdout.write(line + "\n")
-        sys.stdout.flush()
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
 
 
 def send_result(req_id: Any, result: dict[str, Any]) -> None:
@@ -62,11 +59,8 @@ def send_error(req_id: Any, code: int, message: str) -> None:
 
 def redact_secrets(text: str) -> str:
     out = text
-    for pat in SECRET_PATTERNS:
-        if "Bearer" in pat.pattern:
-            out = pat.sub("Bearer [REDACTED]", out)
-        else:
-            out = pat.sub("[REDACTED]", out)
+    for pat, replacement in SECRET_PATTERNS:
+        out = pat.sub(replacement, out)
     return out
 
 
@@ -79,19 +73,73 @@ def sanitize_single_line(text: str, max_chars: int) -> str:
     return cleaned
 
 
-def atomic_write(target: Path, content: str) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(target.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(content)
-        os.replace(tmp_name, target)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+def _upsert_global_memory(existing_lines: list[str], bullet: str, normalized_new: str) -> str:
+    deduped: list[str] = []
+    found = False
+    for line in existing_lines:
+        if line.lstrip().startswith("- "):
+            norm = re.sub(r"\s+", " ", line).strip().lower()
+            if norm == normalized_new:
+                if found:
+                    continue
+                found = True
+        deduped.append(line)
+
+    if found:
+        return "\n".join(deduped).rstrip("\n") + "\n"
+
+    if not any(line.strip() for line in deduped):
+        return bullet + "\n"
+
+    idx = 0
+    while idx < len(deduped) and not deduped[idx].strip():
+        idx += 1
+    if idx < len(deduped) and deduped[idx].lstrip().startswith("#"):
+        idx += 1
+        while idx < len(deduped) and not deduped[idx].strip():
+            idx += 1
+    while idx < len(deduped):
+        s = deduped[idx].lstrip()
+        if not s or s.startswith("#") or s.startswith("- "):
+            break
+        idx += 1
+
+    before = deduped[:idx]
+    after = deduped[idx:]
+    had_blank_sep = bool(before and not before[-1].strip()) or bool(after and not after[0].strip())
+    while before and not before[-1].strip():
+        before.pop()
+    while after and not after[0].strip():
+        after.pop(0)
+
+    parts: list[str] = []
+    if before:
+        parts.append("\n".join(before))
+        parts.append("\n\n" if (had_blank_sep or not after or after[0].lstrip().startswith("#")) else "\n")
+    parts.append(bullet)
+    if after:
+        parts.append("\n\n" if after[0].lstrip().startswith("#") else "\n")
+        parts.append("\n".join(after))
+    return "".join(parts) + "\n"
+
+
+def _upsert_learned_entry(existing_lines: list[str], bullet: str, normalized_new: str) -> str:
+    non_bullets: list[str] = []
+    bullets: list[str] = []
+    for line in existing_lines:
+        if line.lstrip().startswith("- "):
+            norm = re.sub(r"\s+", " ", line).strip().lower()
+            if norm != normalized_new:
+                bullets.append(line)
+        else:
+            non_bullets.append(line)
+
+    new_bullets = [bullet] + bullets[: MAX_LEARNED_BULLETS - 1]
+    while non_bullets and not non_bullets[-1].strip():
+        non_bullets.pop()
+    if non_bullets:
+        return "\n".join(non_bullets) + "\n\n" + "\n".join(new_bullets) + "\n"
+    return "\n".join(new_bullets) + "\n"
 
 
 def handle_learn(args: dict[str, Any]) -> dict[str, Any]:
@@ -128,7 +176,7 @@ def handle_learn(args: dict[str, Any]) -> dict[str, Any]:
         meta_path = project_dir / "meta.json"
         if not meta_path.exists():
             meta = {"name": project_dir.name, "workspace": workspace or cwd}
-            atomic_write(meta_path, json.dumps(meta, indent=2) + "\n")
+            atomic_write(meta_path, json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
         target = project_dir / "learned.md"
 
     normalized_new = re.sub(r"\s+", " ", bullet).strip().lower()
@@ -138,24 +186,10 @@ def handle_learn(args: dict[str, Any]) -> dict[str, Any]:
         if target.is_file():
             existing_lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
 
-        non_bullets: list[str] = []
-        bullets: list[str] = []
-        for line in existing_lines:
-            if line.lstrip().startswith("- "):
-                norm = re.sub(r"\s+", " ", line).strip().lower()
-                if norm != normalized_new:
-                    bullets.append(line)
-            else:
-                non_bullets.append(line)
-
-        new_bullets = [bullet] + bullets[: MAX_LEARNED_BULLETS - 1]
-        # Preserve any leading prose/headers, then newest-first bullets.
-        while non_bullets and not non_bullets[-1].strip():
-            non_bullets.pop()
-        if non_bullets:
-            rendered = "\n".join(non_bullets) + "\n\n" + "\n".join(new_bullets) + "\n"
+        if scope == "global":
+            rendered = _upsert_global_memory(existing_lines, bullet, normalized_new)
         else:
-            rendered = "\n".join(new_bullets) + "\n"
+            rendered = _upsert_learned_entry(existing_lines, bullet, normalized_new)
         atomic_write(target, rendered)
 
     return {"stored": True, "scope": scope, "path": str(target), "entry": bullet}
@@ -184,30 +218,21 @@ def _sanitize_description(desc: str) -> str:
     return cleaned
 
 
-def _strip_frontmatter(body: str) -> str:
-    stripped = body.lstrip()
+def _split_frontmatter(text: str) -> tuple[str, str]:
+    """Return (frontmatter, body) from markdown text; ('', text.strip()) if no frontmatter."""
+    stripped = text.lstrip()
     if stripped.startswith("---\n"):
         end = stripped.find("\n---\n", 4)
         if end != -1:
-            return stripped[end + 5 :].lstrip()
-    return body.strip()
-
-
-def _extract_frontmatter(text: str) -> str:
-    stripped = text.lstrip()
-    if not stripped.startswith("---\n"):
-        return ""
-    end = stripped.find("\n---\n", 4)
-    if end == -1:
-        return ""
-    return stripped[4:end]
+            return stripped[4:end], stripped[end + 5 :].lstrip()
+    return "", text.strip()
 
 
 def _is_managed_skill(skill_file: Path) -> bool:
     if not skill_file.is_file():
         return False
     try:
-        fm = _extract_frontmatter(skill_file.read_text(encoding="utf-8", errors="replace"))
+        fm, _ = _split_frontmatter(skill_file.read_text(encoding="utf-8", errors="replace"))
     except OSError:
         return False
     return bool(MANAGED_BY_RE.search(fm))
@@ -255,12 +280,16 @@ def handle_manage_skill(args: dict[str, Any]) -> dict[str, Any]:
                 skill_md = d / "SKILL.md"
                 if not (d.is_dir() and skill_md.is_file()):
                     continue
-                txt = skill_md.read_text(encoding="utf-8", errors="replace")
-                m = re.search(r"^description:\s*(.+)$", txt, re.MULTILINE)
+                try:
+                    txt = skill_md.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                fm, _ = _split_frontmatter(txt)
+                m = re.search(r"^description:\s*(.+)$", fm, re.MULTILINE)
                 items.append({
                     "name": d.name,
                     "description": m.group(1).strip() if m else "",
-                    "managed": bool(MANAGED_BY_RE.search(_extract_frontmatter(txt))),
+                    "managed": bool(MANAGED_BY_RE.search(fm)),
                     "path": str(skill_md),
                 })
         return {"skills": items, "count": len(items), "scope": scope, "root": str(skills_root)}
@@ -297,7 +326,8 @@ def handle_manage_skill(args: dict[str, Any]) -> dict[str, Any]:
     desc = _sanitize_description(raw_desc)
     if not desc:
         raise ValueError("`description` was empty after sanitization.")
-    body = redact_secrets(_strip_frontmatter(raw_body))
+    _, body = _split_frontmatter(raw_body)
+    body = redact_secrets(body)
     if not body:
         raise ValueError("`body` was empty after sanitization.")
 
@@ -468,8 +498,7 @@ def main() -> None:
         elif method == "tools/list":
             send_result(req_id, {"tools": TOOLS})
         elif method == "tools/call":
-            t = threading.Thread(target=dispatch_tool_call, args=(req_id, params), daemon=True)
-            t.start()
+            dispatch_tool_call(req_id, params)
         elif req_id is not None:
             send_error(req_id, -32601, f"Method not found: {method}")
 

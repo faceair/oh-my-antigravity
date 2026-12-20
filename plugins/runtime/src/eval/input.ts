@@ -97,8 +97,7 @@ function resolveLocalEvalPath(rawPath: string, cwd: string): string {
 }
 
 /**
- * Resolve standalone percent commands (`%load`, `%bun add`, and language guards for `%pip`/`%bun`).
- * For Python, `%pip` runs directly through `runner.py`'s `@line_magic("pip")` inside the kernel.
+ * Resolve standalone percent commands (`%load` and `%bun add`).
  */
 export async function prepareEvalSource(
 	input: EvalSourceInput,
@@ -106,7 +105,7 @@ export async function prepareEvalSource(
 	signal?: AbortSignal,
 ): Promise<PreparedEvalSource> {
 	throwIfAborted(signal);
-	const command = /^%(load|pip|bun)(?:[ \t]+([\s\S]*))?$/.exec(input.code.trim());
+	const command = /^%(load|bun)(?:[ \t]+([\s\S]*))?$/.exec(input.code.trim());
 	if (!command) return { code: input.code };
 
 	const rawArgs = command[2] ?? "";
@@ -117,9 +116,6 @@ export async function prepareEvalSource(
 	}
 
 	const args = parseCommandArgs(rawArgs);
-	if (command[1] === "pip") {
-		throw new ToolError("Use %bun add for JavaScript dependencies.");
-	}
 	if (command[1] === "bun") {
 		if (args[0] !== "add" || args.length < 2) {
 			throw new ToolError("Usage: %bun add <package requirements...>. Quote requirements containing spaces.");

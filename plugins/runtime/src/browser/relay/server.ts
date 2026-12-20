@@ -9,7 +9,6 @@
  * Derived from oh-my-pi (MIT License).
  */
 import { timingSafeEqual } from "node:crypto";
-import { macOSFrontApp } from "../../../native/desktop.js";
 import { parseFlag } from "../utils";
 import {
 	RelayBridge,
@@ -106,9 +105,17 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
 	});
 	const sockets = new Set<RelayWebSocket>();
 	const instance = crypto.randomUUID();
+	let stopped = false;
 	// Only macOS can hand the front app back; elsewhere the relay never reads it.
 	if (process.platform === "darwin" && parseFlag(process.env.PI_BROWSER_RELAY_KEEP_FRONT, true)) {
-		bridge.keepFrontAppWith(macOSFrontApp);
+		void (async () => {
+			try {
+				const { macOSFrontApp } = await import("../../../native/desktop.js");
+				if (!stopped) bridge.keepFrontAppWith(macOSFrontApp);
+			} catch {
+				// Native desktop addon unavailable (e.g. --no-computer); skip front-app restoration.
+			}
+		})();
 	}
 
 	const server = Bun.serve<SocketData>({
@@ -206,6 +213,7 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
 		port: server.port!,
 		authToken,
 		stop() {
+			stopped = true;
 			clearInterval(keepalive);
 			server.stop(true);
 		},

@@ -99,7 +99,7 @@ return { doc, hosts, axTree };
    - **主模型全量 Diff 结构收敛**：在后台等待窗口内，主模型对照 `code-design`（及项目技能）同步通读全量合流 `git diff`——将跨切片重复逻辑抽成共享可组合原语、把裸基础类型辅助函数与散落 `if flag` 分支收进领域类型方法，并将确认要修的 Bug 一并收入领域模型后，在定稿工作树上跑一次最终全量 QA。
 3. **回合结束轻量交付审计（Stop Hook：`goal_audit`）**：每次**修改了文件**且 `update_steps` 中无未完成步骤的回合结束时自动触发，聚焦核对用户显式诉求无遗漏、最后一次改代码后验证证据新鲜、结论措辞与实测证据一致：
    - 自动汇总首轮与近期用户需求、工具活动、最终答复，以及完整的 subagent / `agy-reviewer` 调用与回信；
-   - `VERDICT: pass` 静默放行，并顺带把本轮沉淀的长期经验/可复用流程静默写入 `memory_store`（纯调研/排障等未改文件的实质性回合仍由 `memory` 的 `stop_autolearn` 兜底）；`VERDICT: gaps` 自动打回补齐缺口并通过 `codex exec resume` 续审（单轮最多 `2` 轮，发新消息自动清零）；
+   - `VERDICT: pass` 静默放行，并顺带把本轮沉淀的长期经验/可复用流程静默写入 `memory_store`；`VERDICT: gaps` 自动打回补齐缺口并通过 `codex exec resume` 续审（单轮最多 `2` 轮，发新消息自动清零）；
    - 未安装 Codex CLI 或选用 `--reviewer builtin` 时，自动优雅降级为携带同一份活动快照引导内置 `reviewer` 子代理核验。
 
 #### 跟 Antigravity 自带的 `/swarm` 和默认 Orchestrator 有什么区别？

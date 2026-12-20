@@ -4,7 +4,7 @@
  * - POSIX: listens on Unix socket `<stateDir>/runtime.sock` (mode 0600).
  * - Windows (or `OMP_RUNTIME_TRANSPORT=tcp`): listens on `127.0.0.1:0` with a
  *   random per-daemon auth token written to `<stateDir>/runtime.endpoint.json`.
- * Serves the retained Bun JS eval runtime, pooled LSP (`agy-lsp`), Chrome Relay
+ * Serves the retained Bun JS eval runtime, pooled LSP (`lsp`), Chrome Relay
  * `browser`, and native desktop `computer`, evicting idle sessions/LSPs after 30m.
  */
 import * as crypto from "node:crypto";
@@ -12,7 +12,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
 import { isRecord, ToolAbortError, ToolError } from "./contracts";
-import { LspManager, type LspRequest } from "./lsp/manager";
+import { LspManager } from "./lsp/manager";
 import { RuntimeSessionRouter, type RouterOptions } from "./session-router";
 
 const DAEMON_IDLE_EXIT_MS = 30 * 60 * 1000;
@@ -226,35 +226,6 @@ export class RuntimeDaemon {
 				const closed = await this.router.closeSession(sessionId);
 				if (!conn.destroyed) {
 					conn.end(JSON.stringify({ ok: true, data: { closed } }) + "\n");
-				}
-			} else if (op === "lsp") {
-				const action = msg.action;
-				if (typeof action !== "string") {
-					throw new ToolError("lsp requires a string 'action' parameter");
-				}
-				const data = await this.lsp.handle({
-					action: action as LspRequest["action"],
-					cwd: typeof msg.cwd === "string" && msg.cwd ? msg.cwd : process.cwd(),
-					file: typeof msg.file === "string" ? msg.file : undefined,
-					files: Array.isArray(msg.files)
-						? msg.files.filter((x): x is string => typeof x === "string")
-						: undefined,
-					line: typeof msg.line === "number" ? msg.line : undefined,
-					col: typeof msg.col === "number" ? msg.col : undefined,
-					symbol: typeof msg.symbol === "string" ? msg.symbol : undefined,
-					query: typeof msg.query === "string" ? msg.query : undefined,
-					kind:
-						msg.kind === "definition" || msg.kind === "type_definition" || msg.kind === "implementation"
-							? msg.kind
-							: undefined,
-					includeDeclaration:
-						typeof msg.includeDeclaration === "boolean" ? msg.includeDeclaration : undefined,
-					newName: typeof msg.newName === "string" ? msg.newName : undefined,
-					apply: typeof msg.apply === "boolean" ? msg.apply : undefined,
-					actionIndex: typeof msg.actionIndex === "number" ? msg.actionIndex : undefined,
-				});
-				if (!conn.destroyed) {
-					conn.end(JSON.stringify({ ok: true, data }) + "\n");
 				}
 			} else if (op === "close_all") {
 				for (const sid of Array.from(this.#activeAborts.keys())) {

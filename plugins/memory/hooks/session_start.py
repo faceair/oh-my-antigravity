@@ -9,26 +9,44 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import atomic_write_json, get_memory_root, is_user_session, record_session, resolve_project_dir
+from common import atomic_write_json, get_memory_root, record_session, resolve_project_dir
 
 TOTAL_CHAR_BUDGET = 18000  # ~5,000 tokens
 MEMORY_MD_FALLBACK_CAP = 8000
 INJECTED_MARKER = "# Memory Guidance"
 
 
-def _transcript_epoch_state(transcript_path: str | None, marker: str) -> tuple[int, bool]:
-    """Return (checkpoint_count, has_marker_after_last_checkpoint) from transcript.jsonl."""
+def _is_parent_agent_message(obj: dict) -> bool:
+    if obj.get("type") != "SYSTEM_MESSAGE":
+        return False
+    content = str(obj.get("content") or "")
+    body = content.split("<SYSTEM_MESSAGE>\n", 1)[-1]
+    return body.startswith("[Message]") and "sender=" in body[:160]
+
+
+def _inspect_transcript(
+    transcript_path: str | None,
+    marker: str,
+    last_user_input: str | None = None,
+) -> tuple[bool, int, bool]:
+    """Single pass over transcript.jsonl -> (is_user, checkpoint_count, has_marker_after_last_checkpoint)."""
+    fallback_is_user = bool(isinstance(last_user_input, str) and last_user_input.strip())
     if not isinstance(transcript_path, str) or not transcript_path.strip():
-        return 0, False
+        return fallback_is_user, 0, False
     p = Path(transcript_path.strip())
-    if not p.is_file():
-        return 0, False
-    checkpoints = 0
-    has_marker = False
     try:
+        if not p.is_file() or p.stat().st_size == 0:
+            return fallback_is_user, 0, False
+        is_user: bool | None = None
+        checkpoints = 0
+        has_marker = False
         with p.open("r", encoding="utf-8", errors="replace") as f:
             for line in f:
-                if '"CHECKPOINT"' not in line and '"SYSTEM_MESSAGE"' not in line:
+                if (
+                    '"CHECKPOINT"' not in line
+                    and '"SYSTEM_MESSAGE"' not in line
+                    and '"USER_INPUT"' not in line
+                ):
                     continue
                 try:
                     obj = json.loads(line)
@@ -37,14 +55,19 @@ def _transcript_epoch_state(transcript_path: str | None, marker: str) -> tuple[i
                 if not isinstance(obj, dict):
                     continue
                 step_type = obj.get("type")
+                if is_user is None:
+                    if _is_parent_agent_message(obj):
+                        return False, 0, False
+                    if step_type == "USER_INPUT":
+                        is_user = True
                 if step_type == "CHECKPOINT":
                     checkpoints += 1
                     has_marker = False
                 elif step_type == "SYSTEM_MESSAGE" and marker in str(obj.get("content") or ""):
                     has_marker = True
+        return (is_user is True), checkpoints, has_marker
     except OSError:
-        pass
-    return checkpoints, has_marker
+        return fallback_is_user, 0, False
 
 
 def _epoch_key(conversation_id: str, epoch: int) -> str:
@@ -136,8 +159,6 @@ def _build_workspace_snapshot(workspace: str | None) -> str:
 
 
 def _read_nonempty(path: Path) -> str:
-    if not path.is_file():
-        return ""
     try:
         return path.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
@@ -174,17 +195,17 @@ def main() -> None:
     cwd = payload.get("cwd")
     conversation_id = payload.get("conversationId")
     transcript_path = payload.get("transcriptPath")
-    epoch, has_marker = _transcript_epoch_state(transcript_path, INJECTED_MARKER)
+    is_user, epoch, has_marker = _inspect_transcript(transcript_path, INJECTED_MARKER, payload.get("lastUserInput"))
+
+    if not is_user:
+        print("{}")
+        return
 
     if epoch == 0 and payload.get("invocationNum", 0) != 0:
         print("{}")
         return
 
     if _already_injected(memory_root, conversation_id, epoch, has_marker):
-        print("{}")
-        return
-
-    if not is_user_session(transcript_path, payload.get("lastUserInput")):
         print("{}")
         return
 
@@ -208,25 +229,21 @@ def main() -> None:
     learned_path: Path | None = None
 
     if project_dir is not None and project_dir.is_dir():
-        summary_path = project_dir / "memory_summary.md"
+        summary_text = _read_nonempty(project_dir / "memory_summary.md")
         mem_path = project_dir / "MEMORY.md"
-        l_path = project_dir / "learned.md"
-
-        if mem_path.is_file() and mem_path.stat().st_size > 0:
+        raw_mem = _read_nonempty(mem_path)
+        if raw_mem:
             memory_md_path = mem_path
-        if l_path.is_file() and l_path.stat().st_size > 0:
-            learned_path = l_path
-
-        summary_text = _read_nonempty(summary_path)
-        if not summary_text and memory_md_path is not None:
-            raw_mem = _read_nonempty(memory_md_path)
-            if raw_mem:
+            if not summary_text:
                 summary_text = _truncate_lines(
                     raw_mem,
                     MEMORY_MD_FALLBACK_CAP,
                     f"... (truncated; read full MEMORY.md at {memory_md_path})",
                 )
+        l_path = project_dir / "learned.md"
         learned_text = _read_nonempty(l_path)
+        if learned_text:
+            learned_path = l_path
 
     header_lines = [
         "# Memory Guidance",

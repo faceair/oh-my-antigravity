@@ -12,43 +12,11 @@ from pathlib import Path
 from typing import Any
 
 
+MAX_RECORDED_SESSIONS = 500
+
+
 def get_memory_root() -> Path:
     return Path(os.environ.get("MEMORY_ROOT", str(Path.home() / ".gemini" / "memory"))).expanduser()
-
-
-def _is_parent_agent_message(obj: dict) -> bool:
-    if obj.get("type") != "SYSTEM_MESSAGE":
-        return False
-    content = str(obj.get("content") or "")
-    body = content.split("<SYSTEM_MESSAGE>\n", 1)[-1]
-    return body.startswith("[Message]") and "sender=" in body[:160]
-
-
-def is_user_session(transcript_path: str | None, last_user_input: str | None = None) -> bool:
-    """Return True for top-level user sessions; False for subagents started by a parent message."""
-    if isinstance(transcript_path, str) and transcript_path.strip():
-        p = Path(transcript_path.strip())
-        if p.is_file() and p.stat().st_size > 0:
-            try:
-                with p.open("r", encoding="utf-8", errors="replace") as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            obj = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if not isinstance(obj, dict):
-                            continue
-                        if _is_parent_agent_message(obj):
-                            return False
-                        if obj.get("type") == "USER_INPUT":
-                            return True
-                return False
-            except OSError:
-                pass
-    return bool(isinstance(last_user_input, str) and last_user_input.strip())
 
 
 def _find_git_root(path: Path) -> Path | None:
@@ -87,24 +55,14 @@ def resolve_project_dir(
     root = memory_root or get_memory_root()
     projects_dir = root / "projects"
 
-    candidates = [p for p in (workspace_paths or []) if isinstance(p, str) and p.strip()]
+    candidates = [p.strip() for p in (workspace_paths or []) if isinstance(p, str) and p.strip()]
     if isinstance(cwd, str) and cwd.strip():
         candidates.append(cwd.strip())
     if not candidates:
         return None, None
 
-    raw_path = Path(candidates[0]).expanduser()
-    try:
-        resolved = raw_path.resolve()
-    except OSError:
-        resolved = raw_path
-
-    git_root = _find_git_root(resolved)
-    canonical = str(git_root if git_root is not None else resolved)
-
-    # Scan existing projects/<name>/meta.json for exact or ancestor workspace match
+    meta_map: dict[str, Path] = {}
     if projects_dir.is_dir():
-        meta_map: dict[str, Path] = {}
         for d in projects_dir.iterdir():
             if not d.is_dir():
                 continue
@@ -116,8 +74,24 @@ def resolve_project_dir(
                         meta_map[ws] = d
                 except Exception:
                     pass
-        cur = resolved
-        stop_at = git_root if git_root is not None else resolved
+
+    parsed: list[tuple[Path, Path | None]] = []
+    for raw in candidates:
+        raw_path = Path(raw).expanduser()
+        try:
+            resolved = raw_path.resolve()
+        except OSError:
+            resolved = raw_path
+        parsed.append((resolved, _find_git_root(resolved)))
+
+    # Prefer the first existing non-root candidate, then any existing candidate, then candidates[0].
+    chosen_resolved, chosen_git = next(
+        ((r, g) for r, g in parsed if r.exists() and r != r.parent),
+        next(((r, g) for r, g in parsed if r.exists()), parsed[0]),
+    )
+    if meta_map:
+        cur = chosen_resolved
+        stop_at = chosen_git if chosen_git is not None else chosen_resolved
         while True:
             if str(cur) in meta_map:
                 return str(cur), meta_map[str(cur)]
@@ -125,27 +99,77 @@ def resolve_project_dir(
                 break
             cur = cur.parent
 
+    canonical = str(chosen_git if chosen_git is not None else chosen_resolved)
     name = _derive_short_name(canonical, projects_dir)
     return canonical, projects_dir / name
+
+
+def atomic_write(target: Path, content: str) -> None:
+    """Atomically write UTF-8 text to target, raising on I/O errors."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.replace(tmp_name, target)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def atomic_write_json(path: Path, data: Any) -> None:
     """Atomically write JSON to path; fail silently on I/O errors."""
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-                f.write("\n")
-            os.replace(tmp_name, path)
-        except Exception:
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
+        atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     except Exception:
         pass
+
+
+def _file_lock(lock_path: Path):
+    """Best-effort cross-process exclusive file lock for short read-modify-write sections."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _cm():
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        fh = lock_path.open("a+b")
+        locked = False
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                locked = True
+            else:
+                import fcntl
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                locked = True
+        except Exception:
+            pass
+        try:
+            yield
+        finally:
+            if locked:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except Exception:
+                    pass
+            fh.close()
+
+    return _cm()
 
 
 def record_session(
@@ -156,22 +180,32 @@ def record_session(
     memory_root: Path | None = None,
     project_name: str | None = None,
 ) -> None:
-    """Append a session event to state/sessions.jsonl; fail silently on I/O errors."""
+    """Upsert a session entry into capped state/sessions.json; fail silently on I/O errors."""
     if not conversation_id or not transcript_path:
         return
     root = memory_root or get_memory_root()
-    state_dir = root / "state"
-    entry = {
-        "conversationId": conversation_id,
-        "workspace": workspace,
-        "project": project_name,
-        "transcriptPath": transcript_path,
-        "event": event_name,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
+    sessions_file = root / "state" / "sessions.json"
     try:
-        state_dir.mkdir(parents=True, exist_ok=True)
-        with (state_dir / "sessions.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except OSError:
+        with _file_lock(sessions_file.with_suffix(".lock")):
+            data: dict[str, dict[str, Any]] = {}
+            if sessions_file.is_file():
+                try:
+                    loaded = json.loads(sessions_file.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        data = {k: v for k, v in loaded.items() if isinstance(k, str) and isinstance(v, dict)}
+                except Exception:
+                    data = {}
+            data.pop(conversation_id, None)
+            data[conversation_id] = {
+                "conversationId": conversation_id,
+                "workspace": workspace,
+                "project": project_name,
+                "transcriptPath": transcript_path,
+                "event": event_name,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            if len(data) > MAX_RECORDED_SESSIONS:
+                data = dict(list(data.items())[-MAX_RECORDED_SESSIONS:])
+            atomic_write_json(sessions_file, data)
+    except Exception:
         pass

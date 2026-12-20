@@ -3,7 +3,6 @@
  * Derived from oh-my-pi (MIT License).
  */
 import type { DesktopRosterWindow } from "../../native/index.js";
-import { desktopWindowRoster } from "../../native/desktop.js";
 
 export type FrontTabSource = "chrome" | "relay";
 
@@ -28,12 +27,40 @@ export interface NativeOverlayWindow {
 const FLOATING_LAYER = 3;
 const MENU_LAYER = 101;
 
+type DesktopWindowRosterFn = () => DesktopRosterWindow[];
+
+let rosterLoader: Promise<DesktopWindowRosterFn | null> | null = null;
+let cachedRosterFn: DesktopWindowRosterFn | null | undefined = undefined;
+const unprimedBaselines = new WeakSet<ReadonlySet<string>>();
+
+async function loadDesktopWindowRoster(): Promise<DesktopWindowRosterFn | null> {
+	try {
+		const mod = await import("../../native/desktop.js");
+		cachedRosterFn = typeof mod.desktopWindowRoster === "function" ? mod.desktopWindowRoster : null;
+	} catch {
+		cachedRosterFn = null;
+	}
+	return cachedRosterFn;
+}
+
+function ensureDesktopWindowRoster(): void {
+	if (!rosterLoader) {
+		rosterLoader = loadDesktopWindowRoster();
+	}
+}
+
 /** Safely read the on-screen window roster (no-op off macOS or if native addon is unavailable). */
 export function safeDesktopWindowRoster(): DesktopRosterWindow[] {
 	if (process.platform !== "darwin") return [];
+	if (cachedRosterFn === undefined) {
+		ensureDesktopWindowRoster();
+		return [];
+	}
+	if (cachedRosterFn === null) return [];
 	try {
-		return desktopWindowRoster();
+		return cachedRosterFn();
 	} catch {
+		cachedRosterFn = null;
 		return [];
 	}
 }
@@ -41,6 +68,12 @@ export function safeDesktopWindowRoster(): DesktopRosterWindow[] {
 /** Snapshot current window ids on screen before a browser interaction. */
 export function snapshotWindowRosterIds(pid?: number): Set<string> {
 	const ids = new Set<string>();
+	if (process.platform !== "darwin") return ids;
+	if (cachedRosterFn === undefined || cachedRosterFn === null) {
+		if (cachedRosterFn === undefined) ensureDesktopWindowRoster();
+		unprimedBaselines.add(ids);
+		return ids;
+	}
 	for (const win of safeDesktopWindowRoster()) {
 		if (pid !== undefined && win.pid !== pid) continue;
 		ids.add(win.id);
@@ -57,6 +90,7 @@ export function detectNativeOverlaysOverBrowser(
 	baselineIds?: ReadonlySet<string>,
 ): NativeOverlayWindow[] {
 	if (process.platform !== "darwin" || browserPid === undefined) return [];
+	if (baselineIds && unprimedBaselines.has(baselineIds)) return [];
 	const roster = safeDesktopWindowRoster();
 	const overlays: NativeOverlayWindow[] = [];
 	for (const win of roster) {

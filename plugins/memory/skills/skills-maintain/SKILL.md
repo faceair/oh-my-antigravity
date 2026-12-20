@@ -70,7 +70,9 @@ for label, root in roots:
             shells.append(d.name)
             continue
         txt = sm.read_text(encoding="utf-8", errors="replace")
-        fm = txt.split("---", 2)[1] if txt.lstrip().startswith("---\n") and txt.count("---") >= 2 else ""
+        stripped = txt.lstrip()
+        end = stripped.find("\n---\n", 4) if stripped.startswith("---\n") else -1
+        fm = stripped[4:end] if end != -1 else ""
         is_managed = bool(MANAGED_RE.search(fm))
         m = re.search(r"^description:\s*(.+)$", fm, re.MULTILINE)
         desc = m.group(1).strip() if m else ""

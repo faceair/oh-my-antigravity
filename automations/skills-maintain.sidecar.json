@@ -16,8 +16,7 @@
       "read_file(__HOME__/.gemini/memory/projects)",
       "read_file(__HOME__/.agents/skills)",
       "write_file(__HOME__/.agents/skills)",
-      "command(__PYTHON3__)",
-      "mcp(memory_store/manage_skill)"
+      "command(__PYTHON3__)"
     ]
   }
 }

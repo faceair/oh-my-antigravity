@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 from collections import defaultdict
@@ -15,14 +16,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "mcp"))
+from memory_server import redact_secrets  # noqa: E402
+
 MEMORY_ROOT = Path(os.environ.get("MEMORY_ROOT", str(Path.home() / ".gemini" / "memory"))).expanduser()
 STATE_DIR = MEMORY_ROOT / "state"
-SESSIONS_PATH = STATE_DIR / "sessions.jsonl"
+SESSIONS_PATH = STATE_DIR / "sessions.json"
+LEGACY_SESSIONS_PATH = STATE_DIR / "sessions.jsonl"
 WATERMARK_PATH = STATE_DIR / "watermark.json"
 
 MAX_SESSION_CHARS = 16000
 HEAD_SESSION_CHARS = 4000
 TAIL_SESSION_CHARS = 12000
+MAX_AGE_DAYS = 30.0
 
 
 def load_watermark() -> float:
@@ -89,7 +95,7 @@ def compact_transcript(transcript_path: Path) -> str:
             if isinstance(resp, str) and resp.strip():
                 chunks.append(f"[ASSISTANT] {resp.strip()[:2000]}")
 
-    joined = "\n".join(chunks)
+    joined = redact_secrets("\n".join(chunks))
     if len(joined) > MAX_SESSION_CHARS:
         head = joined[:HEAD_SESSION_CHARS].rstrip()
         tail = joined[-TAIL_SESSION_CHARS:].lstrip()
@@ -97,10 +103,43 @@ def compact_transcript(transcript_path: Path) -> str:
     return joined
 
 
+def load_sessions() -> dict[str, dict[str, Any]]:
+    latest_by_conv: dict[str, dict[str, Any]] = {}
+    if LEGACY_SESSIONS_PATH.is_file():
+        try:
+            with LEGACY_SESSIONS_PATH.open("r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        ev = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(ev, dict):
+                        cid = ev.get("conversationId")
+                        if isinstance(cid, str) and cid:
+                            latest_by_conv[cid] = ev
+        except OSError:
+            pass
+    if SESSIONS_PATH.is_file():
+        try:
+            data = json.loads(SESSIONS_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for cid, ev in data.items():
+                    if isinstance(cid, str) and cid and isinstance(ev, dict):
+                        latest_by_conv[cid] = ev
+        except Exception:
+            pass
+    return latest_by_conv
+
+
 def prune_missing_projects() -> list[dict[str, str]]:
     projects_dir = MEMORY_ROOT / "projects"
     if not projects_dir.is_dir():
         return []
+    tmp_root = os.path.normcase(os.path.realpath(tempfile.gettempdir())).replace("\\", "/").rstrip("/")
+    tmp_prefixes = tuple(dict.fromkeys(p for p in ("/tmp", "/private/tmp", tmp_root) if p))
     pruned: list[dict[str, str]] = []
     for d in sorted(projects_dir.iterdir()):
         if not d.is_dir():
@@ -114,19 +153,13 @@ def prune_missing_projects() -> list[dict[str, str]]:
                     ws = val
             except Exception:
                 pass
-        tmp_root = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
-        ws_norm = os.path.normcase(ws) if ws else ""
-        ws_slash = ws_norm.replace("\\", "/")
+        ws_slash = os.path.normcase(ws).replace("\\", "/").rstrip("/") if ws else ""
         is_tmp = d.name == "tmp" or (
-            bool(ws)
+            bool(ws_slash)
             and (
-                ws_slash in ("/tmp", "/private/tmp")
-                or ws_slash.startswith("/tmp/")
-                or ws_slash.startswith("/private/tmp/")
-                or ws_norm == tmp_root
-                or ws_norm.startswith(tmp_root + os.sep)
-                or "/appdata/local/temp/" in ws_slash
+                any(ws_slash == p or ws_slash.startswith(p + "/") for p in tmp_prefixes)
                 or ws_slash.endswith("/appdata/local/temp")
+                or "/appdata/local/temp/" in ws_slash
             )
         )
         is_missing = bool(ws) and not Path(ws).is_dir()
@@ -138,9 +171,7 @@ def prune_missing_projects() -> list[dict[str, str]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Prepare pending sessions for memory consolidation.")
-    parser.add_argument("--project", help="Filter to a specific project slug")
     parser.add_argument("--min-idle-hours", type=float, default=0.0, help="Skip sessions modified more recently than N hours")
-    parser.add_argument("--max-age-days", type=float, default=30.0, help="Skip sessions older than N days")
     parser.add_argument("--prune-missing", action="store_true", help="Delete project memories for /tmp or missing workspace directories")
     parser.add_argument("--mark-done", type=float, help="Advance watermark.json to this epoch timestamp and exit")
     args = parser.parse_args()
@@ -152,7 +183,8 @@ def main() -> None:
 
     pruned: list[dict[str, str]] = prune_missing_projects() if args.prune_missing else []
 
-    if not SESSIONS_PATH.is_file():
+    latest_by_conv = load_sessions()
+    if not latest_by_conv:
         out: dict[str, Any] = {"projects": {}, "maxMtime": 0.0}
         if args.prune_missing:
             out["prunedProjects"] = pruned
@@ -162,31 +194,15 @@ def main() -> None:
     watermark = load_watermark()
     now = time.time()
     min_idle_sec = args.min_idle_hours * 3600.0
-    max_age_sec = args.max_age_days * 86400.0
-
-    latest_by_conv: dict[str, dict[str, Any]] = {}
-    with SESSIONS_PATH.open("r", encoding="utf-8", errors="replace") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                ev = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            cid = ev.get("conversationId")
-            if cid:
-                latest_by_conv[cid] = ev
+    max_age_sec = MAX_AGE_DAYS * 86400.0
 
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     max_mtime = watermark
 
     for cid, ev in latest_by_conv.items():
-        project = ev.get("project") or ev.get("slug")
+        project = ev.get("project")
         tpath_str = ev.get("transcriptPath")
         if not project or not tpath_str:
-            continue
-        if args.project and project != args.project:
             continue
         tpath = Path(tpath_str)
         if not tpath.is_file():

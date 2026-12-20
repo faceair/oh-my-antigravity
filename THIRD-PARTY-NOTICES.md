@@ -13,8 +13,8 @@
 
 ### Local Adaptations in `oh-my-antigravity`
 
-- Packaged as a standalone Antigravity stdio MCP plugin (`runtime_eval`) without requiring the `omp` CLI binary or monorepo checkout.
-- Scoped `browser` prelude exclusively to the bundled MV3 Chrome Relay extension (leaving ordinary isolated browsing to Antigravity's built-in `browser` subagent); excluded `dsm`, `lsp`, and `debug` preludes.
+- Packaged as a standalone Antigravity `agy-eval` CLI daemon plugin (`runtime`) without requiring the `omp` CLI binary or monorepo checkout.
+- Scoped `browser` prelude exclusively to the bundled MV3 Chrome Relay extension (leaving ordinary isolated browsing to Antigravity's built-in `browser` subagent); includes the pooled `lsp` prelude and excludes `dsm` and `debug` preludes.
 - Removed foreground desktop takeover confirmation dialogs (`confirmDesktopControl` auto-grants unless `OMP_COMPUTER_CONTROL_ALLOW=0`) and disabled the global physical `Esc` emergency stop monitor.
 - Exposed `cwd()` in the JS `eval` kernel so cells running inside the Bun Worker thread can resolve active workspace paths reliably.
 

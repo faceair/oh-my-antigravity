@@ -99,7 +99,7 @@ Always-on rules stay lean and focused purely on workflow orchestration, while co
    - **Main Whole-Diff Consolidation**: Overlapping in parallel while `agy-reviewer` runs, Main audits the unified `git diff` against `code-design` (and active project skills)—factoring cross-slice duplicates into shared primitives, folding scattered flags and field checks onto owning types, absorbing accepted bug fixes into domain methods, and running final QA once on the settled tree.
 3. **Stop-Time Goal & Delivery Audit (`goal_audit`)**: Automatically runs a lightweight final check when a file-editing turn finishes (with no pending/in-progress `update_steps`) to verify explicit user-goal completeness, fresh verification evidence *after* the final edit, and claim–evidence alignment:
    - Inspects your opening & recent user requests, tool activity, final reply, and subagent / `agy-reviewer` calls and replies.
-   - `VERDICT: pass` exits silently (and persists any optional durable `CAPTURE:` memories/skills via `memory_store`, while non-editing substantive turns remain covered by `memory`'s `stop_autolearn`); `VERDICT: gaps` bounces Main to close material gaps via `codex exec resume` (capped at `2` rounds per user turn, resetting on the next user message).
+   - `VERDICT: pass` exits silently (and persists any optional durable `CAPTURE:` memories/skills via `memory_store`); `VERDICT: gaps` bounces Main to close material gaps via `codex exec resume` (capped at `2` rounds per user turn, resetting on the next user message).
    - When Codex CLI is unavailable or `--reviewer builtin` is selected, degrades cleanly to nudging the built-in `reviewer` subagent once with the same activity snapshot.
 
 #### How This Differs from Antigravity's Built-in `/swarm` & Orchestrator

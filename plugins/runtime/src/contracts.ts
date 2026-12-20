@@ -1,5 +1,5 @@
 /**
- * Shared contracts across eval, browser, computer, and the MCP server.
+ * Shared contracts across eval, lsp, browser, computer, and the agy-eval daemon.
  * Derived from oh-my-pi (MIT License).
  */
 
@@ -58,7 +58,6 @@ export interface EvalPrelude {
 	readonly name: string;
 	readonly exports: readonly string[];
 	readonly javascript: string;
-	readonly python?: string;
 	invoke(parameters: unknown, context: PreludeInvokeContext): Promise<ToolResult>;
 	describeCall?(parameters: unknown, cellTimeoutMs: number | undefined): PreludeCallInfo;
 	status?(parameters: unknown, result: ToolResult): string | undefined;
@@ -91,7 +90,7 @@ export function toolResultHasError(result: ToolResult): boolean {
 
 /**
  * Convert a host prelude ToolResult into the exact value shape consumed by
- * oh-my-pi's JavaScript and Python prelude facades (`__omp_prelude__`).
+ * oh-my-pi's JavaScript prelude facades (`__omp_prelude__`).
  */
 export function bridgeValueFromToolResult(result: ToolResult): BridgeToolValue {
 	const textBlocks = result.content.filter(

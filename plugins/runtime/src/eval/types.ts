@@ -23,7 +23,7 @@ export type EvalDisplayOutput =
 	| { type: "view"; text: string; view: EvalView }
 	| { type: "status"; event: EvalStatusEvent };
 
-/** Extract optional `ImageContentBlock` metadata accepted at the untyped JS/Python boundary. */
+/** Extract optional `ImageContentBlock` metadata accepted at the untyped JS boundary. */
 export function evalImageMetadata(value: unknown): Pick<ImageContentBlock, "detail"> {
 	const metadata: Pick<ImageContentBlock, "detail"> = {};
 	if (!isRecord(value)) return metadata;

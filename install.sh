@@ -61,10 +61,12 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --reviewer)
+      [[ $# -ge 2 ]] || { echo "Error: $1 requires a value." >&2; exit 1; }
       REVIEWER_MODE="$2"
       shift 2
       ;;
     --worker-model)
+      [[ $# -ge 2 ]] || { echo "Error: $1 requires a value." >&2; exit 1; }
       WORKER_MODEL="$2"
       shift 2
       ;;
@@ -81,6 +83,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --tz)
+      [[ $# -ge 2 ]] || { echo "Error: $1 requires a value." >&2; exit 1; }
       CRON_TZ_VALUE="$2"
       shift 2
       ;;

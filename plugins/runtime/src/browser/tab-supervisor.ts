@@ -24,7 +24,6 @@ export interface OpenTabParams {
 	name?: string;
 	url?: string;
 	app?: string;
-	argv?: string[];
 	target?: string;
 	viewport?: unknown;
 	wait_until?: "load" | "domcontentloaded" | "networkidle0" | "networkidle2";
@@ -34,7 +33,6 @@ export interface OpenTabParams {
 	downloads?: string;
 	user_agent?: string;
 	insecure?: boolean;
-	headed?: boolean;
 	timeout?: number;
 	persist?: boolean;
 }

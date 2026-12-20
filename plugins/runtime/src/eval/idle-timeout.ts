@@ -1,7 +1,7 @@
 /**
  * Watchdog for eval cell work.
  *
- * A cell's `timeout` bounds time while the Python kernel or JS VM is in control.
+ * A cell's `timeout` bounds time while the JS VM is in control.
  * Host-side bridge calls and package installs can {@link pause} the watchdog,
  * then {@link resume} starts a fresh timeout window once the runtime gets control back.
  *

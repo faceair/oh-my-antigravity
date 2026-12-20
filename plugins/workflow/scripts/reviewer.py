@@ -12,12 +12,12 @@ import argparse
 import json
 import locale
 import os
-import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import urllib.parse
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -26,114 +26,13 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from transcript import extract_conversation_history  # noqa: E402
+from workflow_config import cfg_str, env_str, load_workflow_config, resolve_codex_bin  # noqa: E402
 
 TRANSCRIPT_SCRIPT = Path(__file__).resolve().parent / "transcript.py"
-
-
-def _resolve_codex_bin() -> str:
-    env_bin = os.environ.get("CODEX_BIN")
-    if env_bin:
-        return os.path.expanduser(env_bin)
-    found = shutil.which("codex")
-    if found:
-        return found
-    candidates = [
-        Path.home() / ".local" / "bin" / ("codex.cmd" if os.name == "nt" else "codex"),
-        Path("/opt/homebrew/bin/codex"),
-        Path("/usr/local/bin/codex"),
-    ]
-    appdata = os.environ.get("APPDATA")
-    if appdata:
-        candidates.insert(0, Path(appdata) / "npm" / "codex.cmd")
-    if os.name == "nt":
-        candidates.append(Path.home() / ".codex" / "plugins" / ".plugin-appserver" / "codex.exe")
-    for cand in candidates:
-        if cand.is_file():
-            return str(cand)
-    return "codex"
-
-
-def _parse_optional_timeout(env_name: str, default: float | None = None) -> float | None:
-    raw = os.environ.get(env_name, "").strip()
-    if not raw:
-        return default
-    try:
-        val = float(raw)
-    except ValueError:
-        return default
-    return val if val > 0 else None
-
-
-CODEX_BIN = _resolve_codex_bin()
-_WORKFLOW_CONFIG_PATH = Path(__file__).resolve().parent.parent / "workflow.json"
-
-
-def _load_workflow_config() -> dict[str, Any]:
-    if not _WORKFLOW_CONFIG_PATH.is_file():
-        return {}
-    try:
-        loaded = json.loads(_WORKFLOW_CONFIG_PATH.read_text(encoding="utf-8"))
-        return loaded if isinstance(loaded, dict) else {}
-    except Exception:
-        return {}
-
-
-_WORKFLOW_CONFIG = _load_workflow_config()
-
-
-def _read_user_env_windows(name: str) -> str:
-    """Read HKCU\\Environment on Windows so key/config updates take effect without restarting GUI hosts."""
-    if os.name != "nt":
-        return ""
-    try:
-        import winreg
-
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
-            val, _ = winreg.QueryValueEx(key, name)
-            return str(val).strip() if isinstance(val, str) else ""
-    except Exception:
-        return ""
-
-
-def _env_str(name: str) -> str:
-    if os.name == "nt":
-        reg_val = _read_user_env_windows(name)
-        if reg_val:
-            return reg_val
-    return os.environ.get(name, "").strip()
-
-
-def _cfg_str(env_name: str, cfg_key: str, default: str = "") -> str:
-    env_val = _env_str(env_name)
-    if env_val:
-        return env_val
-    cfg_val = _WORKFLOW_CONFIG.get(cfg_key)
-    if isinstance(cfg_val, str) and cfg_val.strip():
-        return cfg_val.strip()
-    return default
-
-
-DEFAULT_MODEL = _cfg_str("REVIEWER_MODEL", "reviewer_model", "gpt-6.2-sol")
-DEFAULT_EFFORT = _cfg_str("REVIEWER_EFFORT", "reviewer_effort", "medium")
-REVIEWER_BASE_URL = _cfg_str("REVIEWER_BASE_URL", "reviewer_base_url", "")
-REVIEWER_API_KEY = _env_str("REVIEWER_API_KEY")
-REVIEWER_WIRE_API = _cfg_str("REVIEWER_WIRE_API", "reviewer_wire_api", "responses")
-REVIEWER_MODEL_CATALOG_JSON = _cfg_str(
-    "REVIEWER_MODEL_CATALOG_JSON", "reviewer_model_catalog_json", ""
-)
-DEFAULT_TIMEOUT: float | None = _parse_optional_timeout("REVIEWER_TIMEOUT_SECONDS", None)
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "agents" / "reviewer.md"
-
-
-def _load_reviewer_prompt() -> str:
-    text = PROMPT_PATH.read_text(encoding="utf-8")
-    if text.startswith("---\n"):
-        end = text.find("\n---\n", 4)
-        if end != -1:
-            text = text[end + 5 :]
-    return text.strip()
-
-ISOLATION_FLAGS = [
+_DEFAULT_MODEL = "gpt-6.2-sol"
+_DEFAULT_EFFORT = "medium"
+BASE_ISOLATION_FLAGS = (
     "--ignore-user-config",
     "--ignore-rules",
     "-c",
@@ -152,42 +51,122 @@ ISOLATION_FLAGS = [
     "hooks",
     "--enable",
     "skip_host_skill_discovery",
-]
-if REVIEWER_BASE_URL and REVIEWER_API_KEY:
-    ISOLATION_FLAGS.extend(
+)
+
+
+def _parse_optional_timeout(env_name: str, default: float | None = None) -> float | None:
+    raw = os.environ.get(env_name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+    except ValueError:
+        return default
+    return val if val > 0 else None
+
+
+@dataclass(frozen=True)
+class ReviewerConfig:
+    codex_bin: str
+    model: str
+    effort: str
+    base_url: str
+    api_key: str
+    wire_api: str
+    model_catalog_json: str
+    timeout: float | None
+
+    def isolation_flags(self) -> list[str]:
+        flags = list(BASE_ISOLATION_FLAGS)
+        if self.base_url and self.api_key:
+            flags.extend(
+                [
+                    "-c",
+                    'model_provider="reviewer"',
+                    "-c",
+                    'model_providers.reviewer.name="reviewer"',
+                    "-c",
+                    f"model_providers.reviewer.base_url={json.dumps(self.base_url)}",
+                    "-c",
+                    'model_providers.reviewer.env_key="REVIEWER_API_KEY"',
+                    "-c",
+                    f"model_providers.reviewer.wire_api={json.dumps(self.wire_api)}",
+                ]
+            )
+        elif self.base_url:
+            flags.extend(["-c", f"openai_base_url={json.dumps(self.base_url)}"])
+        if self.model_catalog_json:
+            flags.extend(["-c", f"model_catalog_json={json.dumps(self.model_catalog_json)}"])
+        return flags
+
+    def subprocess_env(self) -> dict[str, str]:
+        proc_env = os.environ.copy()
+        if self.api_key:
+            proc_env["REVIEWER_API_KEY"] = self.api_key
+        if self.base_url:
+            host = (urllib.parse.urlparse(self.base_url).hostname or "").lower()
+            if host in ("127.0.0.1", "localhost", "::1"):
+                for key in ("NO_PROXY", "no_proxy"):
+                    existing = [v.strip() for v in proc_env.get(key, "").split(",") if v.strip()]
+                    for item in ("127.0.0.1", "localhost"):
+                        if item not in existing:
+                            existing.append(item)
+                    proc_env[key] = ",".join(existing)
+        return proc_env
+
+
+def resolve_reviewer_config(cfg: dict[str, Any] | None = None) -> ReviewerConfig:
+    if cfg is None:
+        cfg = load_workflow_config()
+    return ReviewerConfig(
+        codex_bin=resolve_codex_bin(),
+        model=cfg_str(cfg, "REVIEWER_MODEL", "reviewer_model", _DEFAULT_MODEL),
+        effort=cfg_str(cfg, "REVIEWER_EFFORT", "reviewer_effort", _DEFAULT_EFFORT),
+        base_url=cfg_str(cfg, "REVIEWER_BASE_URL", "reviewer_base_url", ""),
+        api_key=env_str("REVIEWER_API_KEY"),
+        wire_api=cfg_str(cfg, "REVIEWER_WIRE_API", "reviewer_wire_api", "responses"),
+        model_catalog_json=cfg_str(cfg, "REVIEWER_MODEL_CATALOG_JSON", "reviewer_model_catalog_json", ""),
+        timeout=_parse_optional_timeout("REVIEWER_TIMEOUT_SECONDS", None),
+    )
+
+
+def build_codex_cmd(
+    *,
+    config: ReviewerConfig | None = None,
+    effort: str | None = None,
+    cwd: str | None = None,
+    resume_session_id: str | None = None,
+) -> list[str]:
+    cfg = config or resolve_reviewer_config()
+    cmd = [cfg.codex_bin, "exec"]
+    if resume_session_id:
+        cmd.append("resume")
+    cmd.extend(
         [
+            "-m",
+            cfg.model,
             "-c",
-            'model_provider="reviewer"',
-            "-c",
-            'model_providers.reviewer.name="reviewer"',
-            "-c",
-            f"model_providers.reviewer.base_url={json.dumps(REVIEWER_BASE_URL)}",
-            "-c",
-            'model_providers.reviewer.env_key="REVIEWER_API_KEY"',
-            "-c",
-            f"model_providers.reviewer.wire_api={json.dumps(REVIEWER_WIRE_API)}",
+            f'model_reasoning_effort="{effort or cfg.effort}"',
         ]
     )
-elif REVIEWER_BASE_URL:
-    ISOLATION_FLAGS.extend(["-c", f"openai_base_url={json.dumps(REVIEWER_BASE_URL)}"])
-if REVIEWER_MODEL_CATALOG_JSON:
-    ISOLATION_FLAGS.extend(["-c", f"model_catalog_json={json.dumps(REVIEWER_MODEL_CATALOG_JSON)}"])
+    if not resume_session_id:
+        cmd.extend(["-s", "read-only"])
+        if cwd:
+            cmd.extend(["-C", cwd])
+    cmd.extend(["--skip-git-repo-check", *cfg.isolation_flags(), "--json"])
+    if resume_session_id:
+        cmd.append(resume_session_id)
+    cmd.append("-")
+    return cmd
 
 
-def _build_subprocess_env() -> dict[str, str]:
-    proc_env = os.environ.copy()
-    if REVIEWER_API_KEY:
-        proc_env["REVIEWER_API_KEY"] = REVIEWER_API_KEY
-    if REVIEWER_BASE_URL:
-        host = (urllib.parse.urlparse(REVIEWER_BASE_URL).hostname or "").lower()
-        if host in ("127.0.0.1", "localhost", "::1"):
-            for key in ("NO_PROXY", "no_proxy"):
-                existing = [v.strip() for v in proc_env.get(key, "").split(",") if v.strip()]
-                for item in ("127.0.0.1", "localhost"):
-                    if item not in existing:
-                        existing.append(item)
-                proc_env[key] = ",".join(existing)
-    return proc_env
+def _load_reviewer_prompt() -> str:
+    text = PROMPT_PATH.read_text(encoding="utf-8")
+    if text.startswith("---\n"):
+        end = text.find("\n---\n", 4)
+        if end != -1:
+            text = text[end + 5 :]
+    return text.strip()
 
 
 def _resolve_transcript_path(explicit: str | None) -> str | None:
@@ -255,8 +234,12 @@ def run_codex(
     cmd: list[str],
     prompt: str,
     cwd: str | None = None,
-    timeout: float | None = DEFAULT_TIMEOUT,
+    timeout: float | None = None,
+    *,
+    config: ReviewerConfig | None = None,
 ) -> dict[str, Any]:
+    cfg = config or resolve_reviewer_config()
+    effective_timeout = timeout if timeout is not None else cfg.timeout
     with tempfile.NamedTemporaryFile(prefix="codex-reviewer-", suffix=".md", delete=False) as tf:
         out_path = tf.name
 
@@ -285,12 +268,12 @@ def run_codex(
             text=True,
             encoding="utf-8",
             errors="replace",
-            env=_build_subprocess_env(),
+            env=cfg.subprocess_env(),
             cwd=cwd,
             start_new_session=(os.name != "nt"),
         )
         try:
-            stdout, stderr = proc.communicate(input=prompt, timeout=timeout)
+            stdout, stderr = proc.communicate(input=prompt, timeout=effective_timeout)
         except subprocess.TimeoutExpired:
             _kill_proc_group(proc, sigkill)
             proc.communicate()
@@ -365,7 +348,8 @@ def cmd_start(ns: argparse.Namespace) -> dict[str, Any]:
     if not Path(cwd).is_dir():
         raise ValueError(f"--cwd does not exist or is not a directory: {cwd}")
     packet = _read_stdin_text("packet")
-    effort = ns.effort or DEFAULT_EFFORT
+    cfg = resolve_reviewer_config()
+    effort = ns.effort or cfg.effort
 
     system_prompt = _load_reviewer_prompt()
     sections = [system_prompt]
@@ -383,24 +367,9 @@ def cmd_start(ns: argparse.Namespace) -> dict[str, Any]:
     sections.append(f"<assignment_packet>\n{packet}\n</assignment_packet>")
     full_prompt = "\n\n".join(sections)
 
-    cmd = [
-        CODEX_BIN,
-        "exec",
-        "-m",
-        DEFAULT_MODEL,
-        "-c",
-        f'model_reasoning_effort="{effort}"',
-        "-s",
-        "read-only",
-        "-C",
-        cwd,
-        "--skip-git-repo-check",
-        *ISOLATION_FLAGS,
-        "--json",
-        "-",
-    ]
-    res = run_codex(cmd, full_prompt, cwd=cwd)
-    res["model"] = DEFAULT_MODEL
+    cmd = build_codex_cmd(config=cfg, effort=effort, cwd=cwd)
+    res = run_codex(cmd, full_prompt, cwd=cwd, config=cfg)
+    res["model"] = cfg.model
     res["effort"] = effort
     return res
 
@@ -410,26 +379,14 @@ def cmd_resume(ns: argparse.Namespace) -> dict[str, Any]:
     if not session_id:
         raise ValueError("-r/--resume session_id must be non-empty.")
     message = _read_stdin_text("follow-up message")
-    effort = ns.effort or DEFAULT_EFFORT
+    cfg = resolve_reviewer_config()
+    effort = ns.effort or cfg.effort
 
-    cmd = [
-        CODEX_BIN,
-        "exec",
-        "resume",
-        "-m",
-        DEFAULT_MODEL,
-        "-c",
-        f'model_reasoning_effort="{effort}"',
-        "--skip-git-repo-check",
-        *ISOLATION_FLAGS,
-        "--json",
-        session_id,
-        "-",
-    ]
-    res = run_codex(cmd, message)
+    cmd = build_codex_cmd(config=cfg, effort=effort, resume_session_id=session_id)
+    res = run_codex(cmd, message, config=cfg)
     if not res.get("session_id"):
         res["session_id"] = session_id
-    res["model"] = DEFAULT_MODEL
+    res["model"] = cfg.model
     res["effort"] = effort
     return res
 

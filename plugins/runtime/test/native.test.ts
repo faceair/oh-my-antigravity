@@ -11,30 +11,19 @@ import {
 	forgetDesktopEscapeStops,
 	macOSFrontApp,
 } from "../native/desktop.js";
-import * as nativeIndex from "../native/index.js";
 
 describe("omp-desktop-natives addon", () => {
 	afterAll(() => {
 		closeDesktopEventTaps();
 	});
 
-	it("exports all desktop helpers from native/desktop.js and native/index.js", () => {
+	it("exports all desktop helpers from native/desktop.js", () => {
 		expect(typeof createDesktopSession).toBe("function");
 		expect(typeof desktopEscapeStops).toBe("function");
 		expect(typeof forgetDesktopEscapeStops).toBe("function");
 		expect(typeof closeDesktopEventTaps).toBe("function");
 		expect(typeof desktopWindowRoster).toBe("function");
 		expect(typeof macOSFrontApp).toBe("function");
-
-		expect(typeof nativeIndex.DesktopSession).toBe("function");
-		expect(typeof nativeIndex.MacOSFrontApp).toBe("function");
-		expect(typeof nativeIndex.PowerAssertion).toBe("function");
-		expect(typeof nativeIndex.desktopEscapeStops).toBe("function");
-		expect(typeof nativeIndex.forgetDesktopEscapeStops).toBe("function");
-		expect(typeof nativeIndex.closeDesktopEventTaps).toBe("function");
-		expect(typeof nativeIndex.desktopWindowRoster).toBe("function");
-		expect(typeof nativeIndex.macOSFrontApp).toBe("function");
-		expect<string>(nativeIndex.DesktopKeyboardReturn.HandedBack).toBe("handedBack");
 	});
 
 	it("creates a DesktopSession, reads capabilities, checks escape stops, and retires cleanly", async () => {
@@ -98,7 +87,6 @@ describe("omp-desktop-natives addon", () => {
 				"loader.js",
 				"desktop-adapter.js",
 				"desktop.js",
-				"index.js",
 				"omp_desktop_natives.node",
 			]) {
 				fs.copyFileSync(path.join(nativeDir, file), path.join(stagingDir, file));
@@ -106,11 +94,9 @@ describe("omp-desktop-natives addon", () => {
 			fs.chmodSync(path.join(stagingDir, "omp_desktop_natives.node"), 0o444);
 
 			const desktopMod = await import(pathToFileURL(path.join(stagingDir, "desktop.js")).href);
-			const indexMod = await import(pathToFileURL(path.join(stagingDir, "index.js")).href);
 
 			expect(desktopMod.desktopEscapeStops("ro-key")).toBe(0);
 			desktopMod.forgetDesktopEscapeStops("ro-key");
-			expect(typeof indexMod.DesktopSession).toBe("function");
 			const session = desktopMod.createDesktopSession({ escapeStopKey: "ro-key" });
 			try {
 				expect(typeof session.capabilities.backend).toBe("string");
@@ -124,9 +110,8 @@ describe("omp-desktop-natives addon", () => {
 		}
 	});
 
-	it("works inside a Bun Worker thread via both native/desktop.js and native/index.js", async () => {
+	it("works inside a Bun Worker thread via native/desktop.js", async () => {
 		const desktopUrl = new URL("../native/desktop.js", import.meta.url).href;
-		const indexUrl = new URL("../native/index.js", import.meta.url).href;
 		const workerSource = `
 			import {
 				createDesktopSession,
@@ -136,7 +121,6 @@ describe("omp-desktop-natives addon", () => {
 				desktopWindowRoster,
 				macOSFrontApp,
 			} from ${JSON.stringify(desktopUrl)};
-			import * as nativeIndex from ${JSON.stringify(indexUrl)};
 
 			const session = createDesktopSession({ escapeStopKey: "worker-key" });
 			try {
@@ -153,8 +137,6 @@ describe("omp-desktop-natives addon", () => {
 					stops,
 					rosterIsArray: Array.isArray(roster),
 					frontOk: front === null || typeof front.keepInFront === "function",
-					hasSessionClass: typeof nativeIndex.DesktopSession === "function",
-					hasPowerAssertion: typeof nativeIndex.PowerAssertion === "function",
 				});
 			} finally {
 				session.retire();
@@ -184,8 +166,6 @@ describe("omp-desktop-natives addon", () => {
 			expect(result.stops).toBe(0);
 			expect(result.rosterIsArray).toBe(true);
 			expect(result.frontOk).toBe(true);
-			expect(result.hasSessionClass).toBe(true);
-			expect(result.hasPowerAssertion).toBe(true);
 		} finally {
 			URL.revokeObjectURL(workerUrl);
 		}

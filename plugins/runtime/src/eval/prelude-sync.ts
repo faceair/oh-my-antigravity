@@ -1,4 +1,4 @@
-/** Shape shared by the JS and Python prelude snippets synchronized into an eval VM before a cell. */
+/** Shape of a JS prelude snippet synchronized into an eval VM before a cell. */
 export interface PreludeSnippet {
 	name: string;
 	exports: readonly string[];

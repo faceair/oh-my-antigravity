@@ -13,15 +13,26 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 PREVIEW_TEXT_LIMIT = 800
 PREVIEW_RESULT_LIMIT = 400
 SKIP_TOOLS = {"update_focus"}
+CONV_ID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
 
 
-def _unquote_arg(val: Any) -> Any:
+@dataclass(frozen=True)
+class SubagentEvent:
+    kind: str  # "invoke" | "send_message"
+    step: int
+    conversation_id: str | None
+    args: dict[str, Any]
+
+
+def unquote_arg(val: Any) -> Any:
     if not isinstance(val, str):
         return val
     s = val.strip()
@@ -33,35 +44,59 @@ def _unquote_arg(val: Any) -> Any:
     return val
 
 
-def _extract_user_request(content: str) -> str:
+def parse_tool_args(raw_args: Any) -> dict[str, Any]:
+    if isinstance(raw_args, str):
+        try:
+            raw_args = json.loads(raw_args)
+        except Exception:
+            return {}
+    if not isinstance(raw_args, dict):
+        return {}
+    return {k: unquote_arg(v) for k, v in raw_args.items()}
+
+
+def extract_user_request(content: str) -> str:
     m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", content, re.DOTALL)
     return m.group(1).strip() if m else content.strip()
 
 
-def _clip(text: str, limit: int, full: bool) -> str:
+def clip_block(
+    text: str,
+    max_chars: int,
+    *,
+    empty: str = "(none)",
+    suffix: str = "\n... [truncated; use transcript.py]",
+) -> str:
     text = text.strip()
-    if full or len(text) <= limit:
+    if not text:
+        return empty
+    if len(text) <= max_chars:
         return text
-    return text[: limit - 3].rstrip() + "..."
+    return text[: max(0, max_chars - len(suffix))].rstrip() + suffix
+
+
+def _clip(text: str, limit: int, full: bool) -> str:
+    if full:
+        return text.strip()
+    return clip_block(text, limit, empty="", suffix="...")
 
 
 def _summarize_tool_call(tc: dict[str, Any], full: bool = False) -> str:
     name = str(tc.get("name") or tc.get("tool_name") or "tool")
     raw_args = tc.get("args") or tc.get("arguments") or {}
     if isinstance(raw_args, str):
-        try:
-            raw_args = json.loads(raw_args)
-        except Exception:
-            raw_args = {"raw": raw_args}
-    if not isinstance(raw_args, dict):
+        parsed = parse_tool_args(raw_args)
+        args = parsed if parsed or not raw_args.strip() else {"raw": raw_args}
+    elif isinstance(raw_args, dict):
+        args = parse_tool_args(raw_args)
+    else:
         return f"{name}()"
 
-    args = {k: _unquote_arg(v) for k, v in raw_args.items()}
+    if full and name in ("run_command", "invoke_subagent", "send_message"):
+        parts = [f"  {k}: {v}" for k, v in args.items()]
+        return f"{name}:\n" + "\n".join(parts)
 
     if name == "run_command":
-        if full:
-            parts = [f"  {k}: {v}" for k, v in args.items()]
-            return "run_command:\n" + "\n".join(parts)
         cmd = str(args.get("CommandLine") or "").strip()
         first = cmd.splitlines()[0].strip() if cmd else ""
         lines = len(cmd.splitlines())
@@ -87,17 +122,11 @@ def _summarize_tool_call(tc: dict[str, Any], full: bool = False) -> str:
         return "update_steps"
 
     if name == "invoke_subagent":
-        if full:
-            parts = [f"  {k}: {v}" for k, v in args.items()]
-            return "invoke_subagent:\n" + "\n".join(parts)
         tname = args.get("TypeName") or ""
         role = args.get("Role") or ""
         return f"invoke_subagent({tname}, role={role})"
 
     if name == "send_message":
-        if full:
-            parts = [f"  {k}: {v}" for k, v in args.items()]
-            return "send_message:\n" + "\n".join(parts)
         recip = args.get("Recipient") or ""
         msg = _clip(str(args.get("Message") or ""), 80, False)
         return f"send_message({recip}): {msg}"
@@ -145,27 +174,19 @@ def extract_conversation_history(transcript_path: str | Path, max_chars: int = 7
         return ""
 
     entries: list[str] = []
-    in_autolearn = False
     for row in rows:
         tp = row.get("type")
         content = row.get("content")
-        if tp == "SYSTEM_MESSAGE":
-            if isinstance(content, str) and "Automated capture turn" in content:
-                in_autolearn = True
-            continue
         if tp == "USER_INPUT":
-            in_autolearn = False
             if not isinstance(content, str) or not content.strip():
                 continue
-            clean = _extract_user_request(content)
+            clean = extract_user_request(content)
             if clean:
                 entries.append(f"[User] {_clip(clean, 1200, False)}")
         elif tp == "PLANNER_RESPONSE":
-            if in_autolearn or row.get("tool_calls"):
+            if row.get("tool_calls"):
                 continue
             if not isinstance(content, str) or not content.strip():
-                continue
-            if content.strip() == "No new memory.":
                 continue
             entries.append(f"[Assistant] {_clip(content, 500, False)}")
 
@@ -225,7 +246,7 @@ _AGENT_MSG_RE = re.compile(
 )
 
 
-def _extract_agent_message(content: str) -> tuple[str, str] | None:
+def extract_agent_message(content: str) -> tuple[str, str] | None:
     body = content.split("<SYSTEM_MESSAGE>\n", 1)[-1]
     body = re.sub(r"\n?</SYSTEM_MESSAGE>\s*$", "", body).strip()
     m = _AGENT_MSG_RE.match(body)
@@ -239,7 +260,6 @@ def _is_ignored_system_message(content: str) -> bool:
         return True
     markers = (
         "PreInvocation hook",
-        "Automated capture turn",
         "Memory Guidance",
         "Runtime (`agy-eval`)",
         "# Engineering Workflow",
@@ -247,7 +267,7 @@ def _is_ignored_system_message(content: str) -> bool:
     return any(m in content for m in markers)
 
 
-def _resolve_full_row(row: dict[str, Any], *, full: bool, transcript_path: Path | None) -> dict[str, Any]:
+def resolve_full_row(row: dict[str, Any], *, full: bool, transcript_path: Path | None) -> dict[str, Any]:
     step = row.get("step_index")
     if full and row.get("truncated_fields") and transcript_path is not None and isinstance(step, int):
         resolved = load_full_row(transcript_path, step)
@@ -256,22 +276,75 @@ def _resolve_full_row(row: dict[str, Any], *, full: bool, transcript_path: Path 
     return row
 
 
+def iter_subagent_calls(
+    rows: list[dict[str, Any]],
+    *,
+    transcript_path: Path | None = None,
+    full: bool = False,
+    min_step: int | None = None,
+    max_step: int | None = None,
+) -> Iterator[SubagentEvent]:
+    """Yield invoke_subagent (matched to following result UUIDs) and send_message events in order."""
+    for idx, row in enumerate(rows):
+        if row.get("type") != "PLANNER_RESPONSE":
+            continue
+        raw_step = row.get("step_index")
+        if not isinstance(raw_step, int):
+            if min_step is not None or max_step is not None:
+                continue
+            step = -1
+        else:
+            step = raw_step
+        if min_step is not None and step < min_step:
+            continue
+        if max_step is not None and step > max_step:
+            continue
+        tcs = [tc for tc in (row.get("tool_calls") or []) if isinstance(tc, dict)]
+        has_invoke = any(str(tc.get("name") or tc.get("tool_name") or "").lower() == "invoke_subagent" for tc in tcs)
+        has_send = any(str(tc.get("name") or tc.get("tool_name") or "").lower() == "send_message" for tc in tcs)
+        if not has_invoke and not has_send:
+            continue
+        if full:
+            row = resolve_full_row(row, full=True, transcript_path=transcript_path)
+            tcs = [tc for tc in (row.get("tool_calls") or []) if isinstance(tc, dict)]
+        result_rows: list[dict[str, Any]] = []
+        if has_invoke:
+            for nxt in rows[idx + 1 :]:
+                if nxt.get("type") in ("PLANNER_RESPONSE", "USER_INPUT", "SYSTEM_MESSAGE", "CHECKPOINT"):
+                    break
+                result_rows.append(nxt)
+        for i, tc in enumerate(tcs):
+            name = str(tc.get("name") or tc.get("tool_name") or "").lower()
+            if name == "invoke_subagent":
+                args = parse_tool_args(tc.get("args") or tc.get("arguments"))
+                cid: str | None = None
+                if i < len(result_rows):
+                    matches = CONV_ID_RE.findall(str(result_rows[i].get("content") or ""))
+                    if matches:
+                        cid = matches[0].lower()
+                yield SubagentEvent(kind="invoke", step=step, conversation_id=cid, args=args)
+            elif name == "send_message":
+                args = parse_tool_args(tc.get("args") or tc.get("arguments"))
+                rcpt = str(args.get("Recipient") or "").strip().lower() or None
+                yield SubagentEvent(kind="send_message", step=step, conversation_id=rcpt, args=args)
+
+
 def format_row(row: dict[str, Any], *, full: bool = False, transcript_path: Path | None = None) -> str:
     step = row.get("step_index")
     tp = row.get("type")
-    row = _resolve_full_row(row, full=full, transcript_path=transcript_path)
+    row = resolve_full_row(row, full=full, transcript_path=transcript_path)
 
     content = row.get("content")
     text = content if isinstance(content, str) else ""
 
     if tp == "USER_INPUT":
-        clean = _extract_user_request(text)
+        clean = extract_user_request(text)
         if not clean:
             return ""
         return f"[S{step}] USER:\n{_clip(clean, 1500, full)}\n\n"
 
     if tp == "SYSTEM_MESSAGE":
-        msg = _extract_agent_message(text)
+        msg = extract_agent_message(text)
         if msg is not None:
             sender, body = msg
             return f"[S{step}] MESSAGE (from {sender}):\n{_clip(body, PREVIEW_TEXT_LIMIT, full)}\n\n"
@@ -285,7 +358,7 @@ def format_row(row: dict[str, Any], *, full: bool = False, transcript_path: Path
 
     if tp == "PLANNER_RESPONSE":
         parts: list[str] = []
-        if text.strip() and text.strip() != "No new memory.":
+        if text.strip():
             parts.append(_clip(text, PREVIEW_TEXT_LIMIT, full))
         tcs = row.get("tool_calls") or []
         if isinstance(tcs, list):
@@ -320,7 +393,7 @@ def format_row(row: dict[str, Any], *, full: bool = False, transcript_path: Path
 def format_calls_only(rows: list[dict[str, Any]], *, full: bool = False, transcript_path: Path | None = None) -> str:
     out: list[str] = []
     for row in rows:
-        row = _resolve_full_row(row, full=full, transcript_path=transcript_path)
+        row = resolve_full_row(row, full=full, transcript_path=transcript_path)
         step = row.get("step_index")
         tp = row.get("type")
         if tp == "PLANNER_RESPONSE":
@@ -334,7 +407,7 @@ def format_calls_only(rows: list[dict[str, Any]], *, full: bool = False, transcr
         elif tp == "SYSTEM_MESSAGE":
             text = row.get("content")
             if isinstance(text, str) and text.strip():
-                msg = _extract_agent_message(text)
+                msg = extract_agent_message(text)
                 if msg is not None:
                     sender, body = msg
                     if full:
@@ -388,8 +461,8 @@ def main(argv: list[str] | None = None) -> int:
         if ns.users > 0:
             users = users[-ns.users :]
         for r in users:
-            r = _resolve_full_row(r, full=ns.full, transcript_path=path)
-            txt = _extract_user_request(str(r.get("content") or "")).replace("\n", " ").strip()
+            r = resolve_full_row(r, full=ns.full, transcript_path=path)
+            txt = extract_user_request(str(r.get("content") or "")).replace("\n", " ").strip()
             print(f"[S{r['step_index']}] USER: {_clip(txt, 300, ns.full)}")
         return 0
 

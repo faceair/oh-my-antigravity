@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -36,16 +37,20 @@ for _p in (str(SCRIPTS_DIR), str(HOOKS_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from inject_rules import _is_user_session  # noqa: E402
+from reviewer import build_codex_cmd, resolve_reviewer_config, run_codex  # noqa: E402
 from transcript import (  # noqa: E402
-    _extract_agent_message,
-    _extract_user_request,
-    _resolve_full_row,
-    _unquote_arg,
+    CONV_ID_RE,
+    clip_block,
+    extract_agent_message,
+    extract_user_request,
     format_calls_only,
+    iter_subagent_calls,
     load_rows,
+    parse_tool_args,
+    resolve_full_row,
 )
-from inject_rules import _is_user_session, _resolve_reviewer_backend  # noqa: E402
-from reviewer import CODEX_BIN, DEFAULT_EFFORT, DEFAULT_MODEL, ISOLATION_FLAGS, run_codex  # noqa: E402
+from workflow_config import resolve_reviewer_backend  # noqa: E402
 
 TRANSCRIPT_SCRIPT = SCRIPTS_DIR / "transcript.py"
 INITIAL_PROMPT_PATH = PROMPTS_DIR / "goal_audit.md"
@@ -66,7 +71,19 @@ READONLY_BRIEF_RE = re.compile(r"\bread[- ]?only\b|只读", re.IGNORECASE)
 REVIEWER_CMD_RE = re.compile(
     r"\A\s*(?:agy-reviewer(?:\.cmd|\.py)?(?:\s|$)|(?:\$OutputEncoding\s*=\s*[^;\n]+;\s*)?@'[\s\S]*?\n'@\s*\|\s*agy-reviewer(?:\.cmd|\.py)?(?:\s|$))"
 )
-CONV_ID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
+TASK_ID_RE = re.compile(r"\btask id:\s*(\S+)", re.IGNORECASE)
+NON_REVIEW_MODE_RE = re.compile(r"(?:^|\s)(?:-m|--mode)(?:\s+|=)(?:design|triage)\b")
+
+
+def _tool_name(tc: dict[str, Any]) -> str:
+    return str(tc.get("name") or tc.get("tool_name") or "").lower()
+
+
+def _is_goal_auditor_subagent(args: dict[str, Any]) -> bool:
+    return (
+        str(args.get("TypeName") or "").lower() == "reviewer"
+        and str(args.get("Role") or "").strip().lower() == "goal delivery auditor"
+    )
 
 
 def _parse_steps(raw_args: Any) -> list[dict[str, Any]] | None:
@@ -88,44 +105,15 @@ def _parse_steps(raw_args: Any) -> list[dict[str, Any]] | None:
     return [s for s in steps if isinstance(s, dict)]
 
 
-def _parse_tool_args(raw_args: Any) -> dict[str, Any]:
-    if isinstance(raw_args, str):
-        try:
-            raw_args = json.loads(raw_args)
-        except Exception:
-            return {}
-    if not isinstance(raw_args, dict):
-        return {}
-    return {k: _unquote_arg(v) for k, v in raw_args.items()}
-
-
 def _collect_readonly_subagents(rows: list[dict[str, Any]]) -> set[str]:
     """Identify conversationIds belonging to inherently non-editing subagent types (research, browser, reviewer, etc.)."""
-    readonly_ids: set[str] = set()
-    for idx, row in enumerate(rows):
-        if row.get("type") != "PLANNER_RESPONSE":
-            continue
-        invokes = [
-            tc
-            for tc in (row.get("tool_calls") or [])
-            if isinstance(tc, dict) and str(tc.get("name") or tc.get("tool_name") or "").lower() == "invoke_subagent"
-        ]
-        if not invokes:
-            continue
-        cids: list[str] = []
-        for nxt in rows[idx + 1 :]:
-            if nxt.get("type") in ("PLANNER_RESPONSE", "USER_INPUT"):
-                break
-            for cid in CONV_ID_RE.findall(str(nxt.get("content") or "")):
-                low = cid.lower()
-                if low not in cids:
-                    cids.append(low)
-        for i, tc in enumerate(invokes):
-            args = _parse_tool_args(tc.get("args") or tc.get("arguments"))
-            tname = str(args.get("TypeName") or "").lower()
-            if tname not in ("worker", "self") and i < len(cids):
-                readonly_ids.add(cids[i])
-    return readonly_ids
+    return {
+        ev.conversation_id
+        for ev in iter_subagent_calls(rows)
+        if ev.kind == "invoke"
+        and ev.conversation_id
+        and str(ev.args.get("TypeName") or "").lower() not in ("worker", "self")
+    }
 
 
 def _format_full_tool_call(name: str, args: dict[str, Any]) -> str:
@@ -146,19 +134,15 @@ def _index_async_origins(
 ) -> dict[str, tuple[int, str, dict[str, Any]]]:
     """Map task IDs / subagent conversationIds launched at step <= up_to_step to their originating tool call."""
     origins: dict[str, tuple[int, str, dict[str, Any]]] = {}
-    task_id_re = re.compile(r"\btask id:\s*(\S+)", re.IGNORECASE)
+    for ev in iter_subagent_calls(rows, transcript_path=transcript_path, full=True, max_step=up_to_step):
+        if ev.kind == "invoke" and ev.conversation_id:
+            origins[ev.conversation_id] = (ev.step, "invoke_subagent", ev.args)
     for idx, row in enumerate(rows):
         step = row.get("step_index")
-        if not isinstance(step, int) or step > up_to_step:
-            continue
-        if row.get("type") != "PLANNER_RESPONSE":
+        if not isinstance(step, int) or step > up_to_step or row.get("type") != "PLANNER_RESPONSE":
             continue
         tcs = row.get("tool_calls") or []
-        if not any(
-            isinstance(tc, dict)
-            and str(tc.get("name") or tc.get("tool_name") or "").lower() in ("invoke_subagent", "run_command")
-            for tc in tcs
-        ):
+        if not any(isinstance(tc, dict) and _tool_name(tc) == "run_command" for tc in tcs):
             continue
         result_rows: list[dict[str, Any]] = []
         for nxt in rows[idx + 1 :]:
@@ -167,24 +151,17 @@ def _index_async_origins(
             result_rows.append(nxt)
         if not result_rows:
             continue
-        full_row = _resolve_full_row(row, full=True, transcript_path=transcript_path)
+        full_row = resolve_full_row(row, full=True, transcript_path=transcript_path)
         full_tcs = [tc for tc in (full_row.get("tool_calls") or []) if isinstance(tc, dict)]
         for tc, res_row in zip(full_tcs, result_rows):
-            name = str(tc.get("name") or tc.get("tool_name") or "").lower()
-            res_text = str(res_row.get("content") or "")
-            if name == "run_command":
-                m = task_id_re.search(res_text)
-                if not m:
-                    continue
-                args = _parse_tool_args(tc.get("args") or tc.get("arguments"))
-                cmd = str(args.get("CommandLine") or "")
-                if REVIEWER_CMD_RE.search(cmd):
-                    origins[m.group(1).strip().rstrip(".,;\"'").lower()] = (step, name, args)
-            elif name == "invoke_subagent":
-                cids = CONV_ID_RE.findall(res_text)
-                if cids:
-                    args = _parse_tool_args(tc.get("args") or tc.get("arguments"))
-                    origins[cids[0].lower()] = (step, name, args)
+            if _tool_name(tc) != "run_command":
+                continue
+            m = TASK_ID_RE.search(str(res_row.get("content") or ""))
+            if not m:
+                continue
+            args = parse_tool_args(tc.get("args") or tc.get("arguments"))
+            if REVIEWER_CMD_RE.search(str(args.get("CommandLine") or "")):
+                origins[m.group(1).strip().rstrip(".,;\"'").lower()] = (step, "run_command", args)
     return origins
 
 
@@ -192,34 +169,28 @@ def _earlier_reviewer_summary(rows: list[dict[str, Any]], up_to_step: int) -> st
     """Summarize earlier code-review calls in this conversation (step <= up_to_step)."""
     if up_to_step < 0:
         return ""
-    non_review_mode_re = re.compile(r"(?:^|\s)(?:-m|--mode)(?:\s+|=)(?:design|triage)\b")
     count = 0
     latest_step = -1
     latest_kind = ""
     for row in rows:
         step = row.get("step_index")
-        if not isinstance(step, int) or step > up_to_step:
-            continue
-        if row.get("type") != "PLANNER_RESPONSE":
+        if not isinstance(step, int) or step > up_to_step or row.get("type") != "PLANNER_RESPONSE":
             continue
         for tc in row.get("tool_calls") or []:
             if not isinstance(tc, dict):
                 continue
-            name = str(tc.get("name") or tc.get("tool_name") or "").lower()
+            name = _tool_name(tc)
             if name == "run_command":
-                args = _parse_tool_args(tc.get("args") or tc.get("arguments"))
+                args = parse_tool_args(tc.get("args") or tc.get("arguments"))
                 cmd = str(args.get("CommandLine") or "")
                 inv_line = next((ln for ln in cmd.splitlines() if "agy-reviewer" in ln), "")
-                if REVIEWER_CMD_RE.search(cmd) and not non_review_mode_re.search(inv_line):
+                if REVIEWER_CMD_RE.search(cmd) and not NON_REVIEW_MODE_RE.search(inv_line):
                     count += 1
                     latest_step = step
                     latest_kind = "agy-reviewer"
             elif name == "invoke_subagent":
-                args = _parse_tool_args(tc.get("args") or tc.get("arguments"))
-                if (
-                    str(args.get("TypeName") or "").lower() == "reviewer"
-                    and str(args.get("Role") or "").strip().lower() != "goal delivery auditor"
-                ):
+                args = parse_tool_args(tc.get("args") or tc.get("arguments"))
+                if str(args.get("TypeName") or "").lower() == "reviewer" and not _is_goal_auditor_subagent(args):
                     count += 1
                     latest_step = step
                     latest_kind = "reviewer subagent"
@@ -249,8 +220,8 @@ def _review_activity_section(
             continue
         tp = row.get("type")
         if tp == "SYSTEM_MESSAGE":
-            full_row = _resolve_full_row(row, full=True, transcript_path=transcript_path)
-            msg = _extract_agent_message(str(full_row.get("content") or ""))
+            full_row = resolve_full_row(row, full=True, transcript_path=transcript_path)
+            msg = extract_agent_message(str(full_row.get("content") or ""))
             if msg is not None:
                 sender, body = msg
                 origin = origins.get(sender.lower())
@@ -266,25 +237,21 @@ def _review_activity_section(
             continue
         tcs = row.get("tool_calls") or []
         relevant = any(
-            isinstance(tc, dict)
-            and str(tc.get("name") or tc.get("tool_name") or "").lower()
-            in ("invoke_subagent", "send_message", "run_command")
+            isinstance(tc, dict) and _tool_name(tc) in ("invoke_subagent", "send_message", "run_command")
             for tc in tcs
         )
         if not relevant:
             continue
-        full_row = _resolve_full_row(row, full=True, transcript_path=transcript_path)
+        full_row = resolve_full_row(row, full=True, transcript_path=transcript_path)
         for tc in full_row.get("tool_calls") or []:
             if not isinstance(tc, dict):
                 continue
-            name = str(tc.get("name") or tc.get("tool_name") or "").lower()
-            args = _parse_tool_args(tc.get("args") or tc.get("arguments"))
+            name = _tool_name(tc)
+            args = parse_tool_args(tc.get("args") or tc.get("arguments"))
             if name in ("invoke_subagent", "send_message"):
                 entries.append(_format_full_tool_call(name, args))
-            elif name == "run_command":
-                cmd = str(args.get("CommandLine") or "")
-                if REVIEWER_CMD_RE.search(cmd):
-                    entries.append(_format_full_tool_call(name, args))
+            elif name == "run_command" and REVIEWER_CMD_RE.search(str(args.get("CommandLine") or "")):
+                entries.append(_format_full_tool_call(name, args))
     earlier = _earlier_reviewer_summary(rows, after_step) if include_earlier_summary else ""
     if not entries:
         return earlier + "- Subagent & reviewer activity in this window: none\n"
@@ -292,23 +259,23 @@ def _review_activity_section(
 
 
 def _is_file_edit_call(tc: dict[str, Any], readonly_subagents: set[str]) -> bool:
-    name = str(tc.get("name") or tc.get("tool_name") or "").lower()
+    name = _tool_name(tc)
     if name in FILE_EDIT_TOOLS:
         return True
     if name == "run_command":
-        args = _parse_tool_args(tc.get("args") or tc.get("arguments"))
+        args = parse_tool_args(tc.get("args") or tc.get("arguments"))
         cmd = str(args.get("CommandLine") or "")
         if "agy-eval" in cmd and EVAL_EDIT_RE.search(cmd):
             return True
     if name == "invoke_subagent":
-        args = _parse_tool_args(tc.get("args") or tc.get("arguments"))
+        args = parse_tool_args(tc.get("args") or tc.get("arguments"))
         tname = str(args.get("TypeName") or "").lower()
         if tname in ("worker", "self"):
             prompt_text = str(args.get("Prompt") or "")
             if not READONLY_BRIEF_RE.search(prompt_text):
                 return True
     if name == "send_message":
-        args = _parse_tool_args(tc.get("args") or tc.get("arguments"))
+        args = parse_tool_args(tc.get("args") or tc.get("arguments"))
         recipient = str(args.get("Recipient") or "").strip().lower()
         if recipient and recipient in readonly_subagents:
             return False
@@ -335,39 +302,34 @@ def _inspect_transcript(
     user_steps: list[int] = []
     max_step = -1
     user_requests: list[str] = []
-    for row in rows:
-        step = row.get("step_index")
-        if isinstance(step, int) and step > max_step:
-            max_step = step
-        if row.get("type") == "USER_INPUT":
-            if isinstance(step, int):
-                user_steps.append(step)
-            clean = _extract_user_request(str(row.get("content") or ""))
-            if clean:
-                user_requests.append(clean)
-
-    last_user_step = max(user_steps) if user_steps else -1
     step_updates: list[tuple[int, list[dict[str, Any]]]] = []
     edited_files = False
     earliest_edit_step = -1
     for row in rows:
         step = row.get("step_index")
-        if not isinstance(step, int):
-            continue
-        if row.get("type") != "PLANNER_RESPONSE":
-            continue
-        for tc in row.get("tool_calls") or []:
-            if not isinstance(tc, dict):
-                continue
-            if tc.get("name") == "update_steps":
-                parsed = _parse_steps(tc.get("arguments") or tc.get("args"))
-                if parsed is not None:
-                    step_updates.append((step, parsed))
-            if step > last_passed_step and _is_file_edit_call(tc, readonly_subagents):
-                edited_files = True
-                if earliest_edit_step < 0 or step < earliest_edit_step:
-                    earliest_edit_step = step
+        if isinstance(step, int) and step > max_step:
+            max_step = step
+        tp = row.get("type")
+        if tp == "USER_INPUT":
+            if isinstance(step, int):
+                user_steps.append(step)
+            clean = extract_user_request(str(row.get("content") or ""))
+            if clean:
+                user_requests.append(clean)
+        elif tp == "PLANNER_RESPONSE" and isinstance(step, int):
+            for tc in row.get("tool_calls") or []:
+                if not isinstance(tc, dict):
+                    continue
+                if _tool_name(tc) == "update_steps":
+                    parsed = _parse_steps(tc.get("arguments") or tc.get("args"))
+                    if parsed is not None:
+                        step_updates.append((step, parsed))
+                if step > last_passed_step and _is_file_edit_call(tc, readonly_subagents):
+                    edited_files = True
+                    if earliest_edit_step < 0 or step < earliest_edit_step:
+                        earliest_edit_step = step
 
+    last_user_step = max(user_steps) if user_steps else -1
     if edited_files and earliest_edit_step >= 0:
         prior_users = [s for s in user_steps if s < earliest_edit_step]
         earliest_edit_user_step = max(prior_users) if prior_users else -1
@@ -383,15 +345,6 @@ def _inspect_transcript(
     return last_user_step, audit_since, max_step, latest_steps, user_requests, edited_files, rows
 
 
-def _clip_block(text: str, limit: int) -> str:
-    text = text.strip()
-    if not text:
-        return "(none)"
-    if len(text) <= limit:
-        return text
-    return text[: limit - 24].rstrip() + "\n... [truncated; use transcript.py]"
-
-
 def _extract_final_reply(rows: list[dict[str, Any]], after_step: int) -> str:
     last_text = ""
     for row in rows:
@@ -400,9 +353,9 @@ def _extract_final_reply(rows: list[dict[str, Any]], after_step: int) -> str:
             continue
         if row.get("type") == "PLANNER_RESPONSE":
             content = row.get("content")
-            if isinstance(content, str) and content.strip() and content.strip() != "No new memory.":
+            if isinstance(content, str) and content.strip():
                 last_text = content.strip()
-    return _clip_block(last_text, 1500)
+    return clip_block(last_text, 1500)
 
 
 def _git_status_section(cwd: str) -> str:
@@ -662,47 +615,26 @@ def _advance_completed_builtin_handoff(
     if not pending:
         return best
     cutoff = min(pending)
+    events_by_step: dict[int, list[Any]] = {}
+    for ev in iter_subagent_calls(rows, min_step=cutoff + 1):
+        events_by_step.setdefault(ev.step, []).append(ev)
+
     auditor_cids: dict[str, int] = {}
     verdict_counts: dict[str, int] = {}
-    for idx, row in enumerate(rows):
+    for row in rows:
         step = row.get("step_index")
         if not isinstance(step, int) or step <= cutoff:
             continue
         tp = row.get("type")
         if tp == "PLANNER_RESPONSE":
-            tcs = [tc for tc in (row.get("tool_calls") or []) if isinstance(tc, dict)]
-            invokes = [
-                tc
-                for tc in tcs
-                if str(tc.get("name") or tc.get("tool_name") or "").lower() == "invoke_subagent"
-            ]
-            for tc in tcs:
-                if str(tc.get("name") or tc.get("tool_name") or "").lower() == "send_message":
-                    args = _parse_tool_args(tc.get("args") or tc.get("arguments"))
-                    rcpt = str(args.get("Recipient") or "").strip().lower()
-                    if rcpt in auditor_cids:
-                        auditor_cids[rcpt] = step
-            if not invokes:
-                continue
-            cids: list[str] = []
-            for nxt in rows[idx + 1 :]:
-                if nxt.get("type") in ("PLANNER_RESPONSE", "USER_INPUT"):
-                    break
-                for cid in CONV_ID_RE.findall(str(nxt.get("content") or "")):
-                    low = cid.lower()
-                    if low not in cids:
-                        cids.append(low)
-            for i, tc in enumerate(invokes):
-                args = _parse_tool_args(tc.get("args") or tc.get("arguments"))
-                if (
-                    str(args.get("TypeName") or "").lower() == "reviewer"
-                    and str(args.get("Role") or "").strip().lower() == "goal delivery auditor"
-                    and i < len(cids)
-                ):
-                    auditor_cids[cids[i]] = step
+            for ev in events_by_step.get(step, ()):
+                if ev.kind == "send_message" and ev.conversation_id in auditor_cids:
+                    auditor_cids[ev.conversation_id] = step
+                elif ev.kind == "invoke" and ev.conversation_id and _is_goal_auditor_subagent(ev.args):
+                    auditor_cids[ev.conversation_id] = step
         elif tp == "SYSTEM_MESSAGE" and auditor_cids:
-            full_row = _resolve_full_row(row, full=True, transcript_path=transcript_path)
-            msg = _extract_agent_message(str(full_row.get("content") or ""))
+            full_row = resolve_full_row(row, full=True, transcript_path=transcript_path)
+            msg = extract_agent_message(str(full_row.get("content") or ""))
             if msg is None:
                 continue
             sender, body = msg
@@ -737,9 +669,17 @@ def _save_state(conv_id: str, data: dict[str, dict[str, Any]]) -> None:
             if meta is not None:
                 data["_meta"] = meta
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, p)
+        fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(p.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+            os.replace(tmp_name, p)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
     except Exception:
         pass
 
@@ -769,7 +709,8 @@ def _run_codex_audit(
     timeout: float,
 ) -> tuple[str | None, str | None, str, dict[str, Any] | None]:
     """Return (session_id, verdict, gaps, capture)."""
-    effort = os.environ.get("WORKFLOW_GOAL_AUDIT_EFFORT", "").strip() or DEFAULT_EFFORT
+    cfg = resolve_reviewer_config()
+    effort = os.environ.get("WORKFLOW_GOAL_AUDIT_EFFORT", "").strip() or cfg.effort
     turn_rows = [r for r in rows if int(r.get("step_index", -1)) > audit_since]
     delta_rows = [r for r in rows if int(r.get("step_index", -1)) > prev_step] if prev_step >= 0 else turn_rows
 
@@ -786,50 +727,17 @@ def _run_codex_audit(
         ),
         "gitStatusSection": _git_status_section(cwd) if not prev_session_id else "",
         "userRequests": _format_user_requests(user_requests),
-        "turnCalls": _clip_block(format_calls_only(turn_rows, full=False), 2500),
-        "deltaCalls": _clip_block(format_calls_only(delta_rows, full=False), 2500),
+        "turnCalls": clip_block(format_calls_only(turn_rows, full=False), 2500),
+        "deltaCalls": clip_block(format_calls_only(delta_rows, full=False), 2500),
         "finalReply": _extract_final_reply(rows, prev_step if prev_step >= 0 else audit_since),
         "sinceStep": str(prev_step),
         "roundNum": str(round_num),
         "maxRounds": str(max_rounds),
     }
 
-    if prev_session_id:
-        prompt_text = _render_template(FOLLOWUP_PROMPT_PATH, values)
-        cmd = [
-            CODEX_BIN,
-            "exec",
-            "resume",
-            "-m",
-            DEFAULT_MODEL,
-            "-c",
-            f'model_reasoning_effort="{effort}"',
-            "--skip-git-repo-check",
-            *ISOLATION_FLAGS,
-            "--json",
-            prev_session_id,
-            "-",
-        ]
-    else:
-        prompt_text = _render_template(INITIAL_PROMPT_PATH, values)
-        cmd = [
-            CODEX_BIN,
-            "exec",
-            "-m",
-            DEFAULT_MODEL,
-            "-c",
-            f'model_reasoning_effort="{effort}"',
-            "-s",
-            "read-only",
-            "-C",
-            cwd,
-            "--skip-git-repo-check",
-            *ISOLATION_FLAGS,
-            "--json",
-            "-",
-        ]
-
-    res = run_codex(cmd, prompt_text, cwd=cwd, timeout=timeout)
+    prompt_text = _render_template(FOLLOWUP_PROMPT_PATH if prev_session_id else INITIAL_PROMPT_PATH, values)
+    cmd = build_codex_cmd(config=cfg, effort=effort, cwd=cwd, resume_session_id=prev_session_id)
+    res = run_codex(cmd, prompt_text, cwd=cwd, timeout=timeout, config=cfg)
     session_id = res.get("session_id") or prev_session_id
     verdict, gaps, capture = parse_verdict(str(res.get("reply") or ""))
     return session_id, verdict, gaps, capture
@@ -877,9 +785,12 @@ def main() -> None:
     conv_id = str(payload.get("conversationId") or "unknown")
     state = _load_state(conv_id)
     rows_all = load_rows(transcript_path)
+    prev_last_passed = _get_last_passed_step(state)
     last_passed_step = _advance_completed_builtin_handoff(
         state, rows_all, transcript_path=transcript_path, max_rounds=max_rounds
     )
+    if last_passed_step > prev_last_passed:
+        _save_state(conv_id, state)
 
     last_user_step, audit_since, max_step, latest_steps, user_requests, edited_files, rows = _inspect_transcript(
         transcript_path, last_passed_step=last_passed_step, rows=rows_all
@@ -913,7 +824,7 @@ def main() -> None:
         print("{}")
         return
 
-    backend = _resolve_reviewer_backend()
+    backend = resolve_reviewer_backend()
 
     def _emit_builtin_fallback() -> None:
         entry["done"] = True

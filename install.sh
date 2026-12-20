@@ -18,6 +18,8 @@ WITH_BROWSER_RELAY=0
 DISABLE_BROWSER=0
 DISABLE_COMPUTER=0
 REVIEWER_MODE="auto"
+WORKER_MODEL=""
+DEFAULT_WORKER_MODEL="Gemini Helium (High)"
 
 usage() {
   cat <<EOF
@@ -33,6 +35,8 @@ Options:
   --no-computer         Disable native desktop computer use in the runtime plugin (skips Rust/Cargo build)
   --reviewer <mode>     Reviewer backend: auto (default; Codex CLI if installed, else built-in
                         reviewer subagent), codex, or builtin
+  --worker-model <name> Worker subagent model (default: $DEFAULT_WORKER_MODEL; preserves
+                        existing workflow.json value when omitted)
   --skip-runtime        Skip building and installing the runtime plugin
   --with-automations    Also install scheduled automation templates (memory-consolidate,
                         skills-maintain) into $SIDECARS_DIR
@@ -58,6 +62,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --reviewer)
       REVIEWER_MODE="$2"
+      shift 2
+      ;;
+    --worker-model)
+      WORKER_MODEL="$2"
       shift 2
       ;;
     --skip-runtime|--skip-omp-runtime)
@@ -106,6 +114,10 @@ fi
 mkdir -p "$PLUGINS_DIR"
 
 echo "Installing workflow and memory plugins to $PLUGINS_DIR ..."
+PREV_WORKFLOW_JSON=""
+if [[ -f "$PLUGINS_DIR/workflow/workflow.json" ]]; then
+  PREV_WORKFLOW_JSON="$(cat "$PLUGINS_DIR/workflow/workflow.json")"
+fi
 for plugin in workflow memory; do
   mkdir -p "$PLUGINS_DIR/$plugin"
   rsync -a --delete --delete-excluded --exclude='__pycache__' --exclude='*.pyc' --exclude='.DS_Store' \
@@ -115,11 +127,30 @@ done
 
 mkdir -p "$HOME/.local/bin"
 ln -sf "$PLUGINS_DIR/workflow/scripts/reviewer.py" "$HOME/.local/bin/agy-reviewer"
-cat > "$PLUGINS_DIR/workflow/workflow.json" <<EOF
-{
-  "reviewer": "$REVIEWER_MODE"
-}
-EOF
+PREV_WORKFLOW_JSON="$PREV_WORKFLOW_JSON" "$PYTHON3_BIN" - "$PLUGINS_DIR/workflow/workflow.json" "$REVIEWER_MODE" "$WORKER_MODEL" "$DEFAULT_WORKER_MODEL" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+cfg_path = Path(sys.argv[1])
+reviewer_mode, worker_model, default_worker_model = sys.argv[2:5]
+data = {}
+raw_prev = os.environ.get("PREV_WORKFLOW_JSON", "")
+if raw_prev.strip():
+    try:
+        loaded = json.loads(raw_prev)
+        if isinstance(loaded, dict):
+            data = loaded
+    except Exception:
+        data = {}
+data["reviewer"] = reviewer_mode
+if worker_model.strip():
+    data["worker_model"] = worker_model.strip()
+elif not (isinstance(data.get("worker_model"), str) and data["worker_model"].strip()):
+    data["worker_model"] = default_worker_model
+cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+PY
 
 RUNTIME_INSTALLED=0
 BROWSER_ENABLED=1
@@ -260,6 +291,7 @@ fi
 echo ""
 echo "Notes:"
 echo "  - Plugins load automatically in Antigravity on the next turn."
+echo "  - To override the worker subagent model, set WORKFLOW_WORKER_MODEL or worker_model in $PLUGINS_DIR/workflow/workflow.json."
 echo "  - To customize the Codex reviewer model/effort/binary, export REVIEWER_MODEL / REVIEWER_EFFORT / CODEX_BIN."
 if [[ "$RUNTIME_INSTALLED" -eq 1 && "$BROWSER_ENABLED" -eq 1 && "$WITH_BROWSER_RELAY" -eq 0 ]]; then
   echo "  - To set up the Chrome Relay extension for real-Chrome browser automation, run:"

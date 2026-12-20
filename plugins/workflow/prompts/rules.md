@@ -18,12 +18,12 @@
 
 ## 3. Orchestration & Review Pipeline
 
-Four roles with disjoint responsibilities: **Main** owns architecture, shared contracts, whole-diff consolidation, and triage; **`worker` (`flash`)** executes scoped slices in one pass; **`reviewer`** hunts concrete bugs in a single pass; **`goal_audit`** verifies goal fidelity and fresh evidence at turn exit.
+Four roles with disjoint responsibilities: **Main** owns architecture, shared contracts, whole-diff consolidation, and triage; **`worker` (`{{worker_model}}`)** executes scoped slices in one pass; **`reviewer`** hunts concrete bugs in a single pass; **`goal_audit`** verifies goal fidelity and fresh evidence at turn exit.
 
-### Step 1 — Skill Alignment, Shared Contracts & Parallel Dispatch (`worker` + `flash`)
+### Step 1 — Skill Alignment, Shared Contracts & Parallel Dispatch (`worker` + `{{worker_model}}`)
 Keep single-file edits under `~50` lines inline on Main. For substantive multi-file coding or refactoring, read `code-design` (plus any matching domain skills in `<skills>`) first to define owning domain types and composable primitives in foundational modules *before* fanning out slices—never script procedural helper recipes into briefs or lock shared owner files out of leases. <!-- if:runtime -->Workers have full `agy-eval` + `lsp` access and complete their slice in one build-and-verify pass, so briefs only need domain context and settled contracts—not pasted file dumps.<!-- endif --><!-- if:no_runtime -->Workers complete and verify their slice in one pass; briefs only need domain context, target paths, and settled contracts—not pasted file dumps.<!-- endif -->
 
-- **Maximize Parallelism**: Fan out all independent investigation, implementation, or verification slices concurrently via `invoke_subagent(TypeName: "worker", Model: "flash")` (`Workspace: "share"` when parallel slices edit or build concurrently). Sequence only on real contract, data, or same-file dependencies, dispatching newly unblocked slices immediately. Reuse idle domain-overlapping workers via `send_message` with updated leases; spawn fresh for unrelated domains or exhausted context.
+- **Maximize Parallelism**: Fan out all independent investigation, implementation, or verification slices concurrently via `invoke_subagent(TypeName: "worker", Model: "{{worker_model}}")` (`Workspace: "share"` when parallel slices edit or build concurrently). Sequence only on real contract, data, or same-file dependencies, dispatching newly unblocked slices immediately. Reuse idle domain-overlapping workers via `send_message` with updated leases; spawn fresh for unrelated domains or exhausted context.
 - **Worker Brief Contract**: State:
   1. A distinct domain `Role` name.
   2. Exact file leases (and whether the task is read-only).

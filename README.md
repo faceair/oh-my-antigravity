@@ -75,7 +75,7 @@ Measured directly on real multi-file Go/TypeScript refactoring sessions in Antig
 | **Uncached Input Tokens** | `3,801` | **`1,965`** | **-48.3%** |
 | **Cache Read Tokens** | `130,470` | **`83,025`** | **-36.4%** |
 | **Output Tokens *(most expensive)*** | `782` | **`346`** | **-55.8%** (zero old-code repetition) |
-| **Overall Unit Cost / Quota** | baseline | **~0.50–0.55×** | **~45%–50% savings** *(before `flash` worker savings)* |
+| **Overall Unit Cost / Quota** | baseline | **~0.50–0.55×** | **~45%–50% savings** *(before `worker` model savings)* |
 
 #### Why `agy-eval` Beats MCP Browser & Desktop Tools
 
@@ -88,12 +88,12 @@ Measured directly on real multi-file Go/TypeScript refactoring sessions in Antig
 ---
 
 ### 🛡️ 3. Lean Workflow Orchestration + `code-design` Skill + Cross-Model Codex Gate
-Always-on rules stay lean and focused purely on workflow orchestration, while code-style and domain skills load on demand—with zero extra turns—across Main and parallel `flash` workers.
+Always-on rules stay lean and focused purely on workflow orchestration, while code-style and domain skills load on demand—with zero extra turns—across Main and parallel `worker` subagents.
 
 #### How Our 4-Role Pipeline Works
-1. **Skill Alignment & Parallel Worker Dispatch (`flash` by Default)**:
+1. **Skill Alignment & Parallel Worker Dispatch (`Gemini Helium (High)` by Default)**:
    - On coding tasks, Main loads the bundled **`code-design`** skill (plus any matching local or repo skills) to establish shared domain types and reusable primitives up front—keeping KISS complexity budgets (composable primitives for high-value paths, 1–2 line guards/fallbacks for rare edge cases, zero fake interfaces) and high-cohesion OOP (`Tell, Don't Ask`, concrete types & composition) out of non-coding sessions.
-   - Main fans out disjoint file leases to concurrent **`flash`-tier `worker` subagents**, passing `Required Skills` in each brief so workers read the relevant `SKILL.md` **in Turn 1 in parallel alongside target source files** (`+0` extra LLM round-trips) and complete their slice in one build-and-verify pass.
+   - Main fans out disjoint file leases to concurrent **`Gemini Helium (High)` `worker` subagents** (configurable via `workflow.json` or `WORKFLOW_WORKER_MODEL`), passing `Required Skills` in each brief so workers read the relevant `SKILL.md` **in Turn 1 in parallel alongside target source files** (`+0` extra LLM round-trips) and complete their slice in one build-and-verify pass.
 2. **Parallel Window — Single-Pass Bug Gate (`agy-reviewer`) ‖ Main Whole-Diff Audit**:
    - **External Bug Hunter (`agy-reviewer`)**: For cross-module (`>~150` lines) or high-risk core changes, Main fires one background pass of read-only **OpenAI Codex** (**requires your own `codex` CLI installed & logged in**) dedicated strictly to concrete correctness, security/auth, contract, and performance bugs, applying proportional triage.
    - **Main Whole-Diff Consolidation**: Overlapping in parallel while `agy-reviewer` runs, Main audits the unified `git diff` against `code-design` (and active project skills)—factoring cross-slice duplicates into shared primitives, folding scattered flags and field checks onto owning types, absorbing accepted bug fixes into domain methods, and running final QA once on the settled tree.
@@ -106,7 +106,7 @@ Always-on rules stay lean and focused purely on workflow orchestration, while co
 
 | Dimension | Antigravity `/swarm` | Default Orchestrator / `run_workflow` | `oh-my-antigravity` (`workflow`) |
 | :--- | :--- | :--- | :--- |
-| **Coordination Overhead** | Heavy **shared message board**: requires starting `/swarm`, spawning a monitor, and agents chatting on a public board—great for open-ended brainstorming, slow for daily coding. | Ad-hoc `self` subagents (inheriting bloated main prompts, poor cache hits) or writing custom Python orchestration scripts per task. | **Zero-ceremony daily driver**: works in any normal chat. Lean `flash` workers keep a tiny, cache-friendly prompt and still get full `agy-eval` + `lsp` power. |
+| **Coordination Overhead** | Heavy **shared message board**: requires starting `/swarm`, spawning a monitor, and agents chatting on a public board—great for open-ended brainstorming, slow for daily coding. | Ad-hoc `self` subagents (inheriting bloated main prompts, poor cache hits) or writing custom Python orchestration scripts per task. | **Zero-ceremony daily driver**: works in any normal chat. Lean `worker` subagents (`Gemini Helium (High)`) keep a tiny, cache-friendly prompt and still get full `agy-eval` + `lsp` power. |
 | **Quality Control** | Peer agents debating from the **same model pool**. | Single-pass execution; same model reviews itself (shared blind spots & rubber-stamping). | **Specialized division of labor**: **single-pass Codex bug hunt** (`agy-reviewer`) overlapped with **Main whole-diff KISS/OOP consolidation** + **Stop-time Goal & Delivery Audit** (`goal_audit`). |
 | **Execution Pacing** | Conversational board turns. | Often serialized into rigid batches/waves. | **DAG max-parallelism**: unblocked slices dispatch immediately; background reviews wake Main reactively with zero polling. |
 
@@ -166,7 +166,7 @@ agy-eval status
 > [!TIP]
 > **Recommended Model Combo (Speed × Quality × Quota Sweet Spot):**
 > - **Main Agent**: Select **`Gemini 4 Neon (Medium)`** in Antigravity—sharp architectural judgment without sluggish over-thinking delays.
-> - **Subagents (`worker`)**: Automatically run on **`flash` (`Gemini 4 Hydrogen`)**—fast single-pass parallel implementation at a fraction of flagship quota cost.
+> - **Subagents (`worker`)**: Automatically run on **`Gemini Helium (High)`**—fast single-pass parallel implementation at low cost. Override anytime with `--worker-model <name>` / `-WorkerModel <name>`, `worker_model` in `workflow.json`, or `WORKFLOW_WORKER_MODEL`.
 > - **Independent Reviewer (`agy-reviewer`)**: Runs **Codex** asynchronously in the background as a cross-model safety net.
 
 ---
@@ -176,7 +176,7 @@ agy-eval status
 ```mermaid
 flowchart LR
     A["Open Any Project<br/>Auto-Recall Memory & Repo State"] --> B["Main Agent<br/>Shared Primitives & KISS/OOP Consolidation"]
-    B <-->|1. Parallel File Leases| W["Lean Flash Workers + agy-eval"]
+    B <-->|1. Parallel File Leases| W["Lean Workers (Helium High) + agy-eval"]
     B <-->|2. Single-Pass Bug Gate| C["agy-reviewer (Codex CLI)"]
     B -->|Real Chrome & Desktop Apps| R["agy-eval Runtime"]
     B -->|3. Stop-Time Delivery Audit| G["goal_audit (Pass / Bounce & Capture)"]

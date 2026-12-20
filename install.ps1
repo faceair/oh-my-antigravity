@@ -20,6 +20,7 @@ param(
     [switch]$NoBrowser,
     [switch]$NoComputer,
     [ValidateSet("auto", "codex", "builtin")][string]$Reviewer = "auto",
+    [string]$WorkerModel = "",
     [switch]$SkipRuntime,
     [switch]$WithAutomations,
     [switch]$ForceAutomations,
@@ -51,6 +52,8 @@ Options:
   -NoComputer         Disable native desktop computer use in the runtime plugin (skips Rust/Cargo build)
   -Reviewer <mode>    Reviewer backend: auto (default; Codex CLI if installed, else built-in
                       reviewer subagent), codex, or builtin
+  -WorkerModel <name> Worker subagent model (default: Gemini Helium (High); preserves
+                      existing workflow.json value when omitted)
   -SkipRuntime        Skip building and installing the runtime plugin
   -WithAutomations    Also install scheduled automation templates (memory-consolidate,
                       skills-maintain) into $SidecarsDir
@@ -210,9 +213,10 @@ Write-Host "Installing workflow and memory plugins to $PluginsDir ..."
 foreach ($plugin in @("workflow", "memory")) {
     $src = Join-Path $RepoDir "plugins\$plugin"
     $dst = Join-Path $PluginsDir $plugin
+    $excludeFiles = if ($plugin -eq "workflow") { @("*.pyc", ".DS_Store", "workflow.json") } else { @("*.pyc", ".DS_Store") }
     Mirror-Directory -Source $src -Destination $dst `
         -ExcludeDirs @("__pycache__") `
-        -ExcludeFiles @("*.pyc", ".DS_Store")
+        -ExcludeFiles $excludeFiles
     Patch-HooksJson -HooksPath (Join-Path $dst "hooks.json") -PythonExe $PythonExe
 }
 
@@ -235,12 +239,26 @@ $ReviewerScript = Join-Path $PluginsDir "workflow\scripts\reviewer.py"
 Write-Utf8NoBom `
     -Path (Join-Path $LocalBinDir "agy-reviewer.cmd") `
     -Content "@echo off`r`nsetlocal`r`nset PYTHONUTF8=1`r`n`"$PythonExe`" `"$ReviewerScript`" %*`r`n"
-$WorkflowConfig = [ordered]@{
-    reviewer = $Reviewer
+$WorkflowConfigPath = Join-Path $PluginsDir "workflow\workflow.json"
+$DefaultWorkerModel = "Gemini Helium (High)"
+$WorkflowConfig = [ordered]@{}
+if (Test-Path $WorkflowConfigPath) {
+    try {
+        $existing = [System.IO.File]::ReadAllText($WorkflowConfigPath, $Utf8NoBom) | ConvertFrom-Json
+        foreach ($prop in $existing.PSObject.Properties) {
+            $WorkflowConfig[$prop.Name] = $prop.Value
+        }
+    } catch {}
+}
+$WorkflowConfig["reviewer"] = $Reviewer
+if ($WorkerModel.Trim()) {
+    $WorkflowConfig["worker_model"] = $WorkerModel.Trim()
+} elseif (-not ($WorkflowConfig.Contains("worker_model") -and ($WorkflowConfig["worker_model"] -is [string]) -and $WorkflowConfig["worker_model"].Trim())) {
+    $WorkflowConfig["worker_model"] = $DefaultWorkerModel
 }
 Write-Utf8NoBom `
-    -Path (Join-Path $PluginsDir "workflow\workflow.json") `
-    -Content (($WorkflowConfig | ConvertTo-Json -Depth 3) + "`n")
+    -Path $WorkflowConfigPath `
+    -Content (($WorkflowConfig | ConvertTo-Json -Depth 5) + "`n")
 
 $RuntimeInstalled = $false
 $BrowserEnabled = -not $NoBrowser
@@ -437,6 +455,7 @@ Write-Host "  - Plugins load automatically in Antigravity on the next turn."
 if ($PathAdded) {
     Write-Host "  - Added $LocalBinDir to your User PATH. Restart your terminal / Antigravity to pick it up."
 }
+Write-Host "  - To override the worker subagent model, set WORKFLOW_WORKER_MODEL or worker_model in $WorkflowConfigPath."
 Write-Host "  - To customize the Codex reviewer model/effort/binary, set REVIEWER_MODEL / REVIEWER_EFFORT / CODEX_BIN."
 if ($RuntimeInstalled -and $BrowserEnabled -and (-not $WithBrowserRelay)) {
     Write-Host "  - To set up the Chrome Relay extension for real-Chrome browser automation, run:"

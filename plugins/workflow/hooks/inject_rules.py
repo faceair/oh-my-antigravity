@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 INJECTED_MARKER = "# Engineering Workflow"
+DEFAULT_WORKER_MODEL = "Gemini Helium (High)"
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
 RULES_PATH = PLUGIN_ROOT / "prompts" / "rules.md"
@@ -20,7 +21,7 @@ CONFIG_PATH = PLUGIN_ROOT / "workflow.json"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from reviewer import _resolve_codex_bin  # noqa: E402
+from reviewer import _env_str, _resolve_codex_bin  # noqa: E402
 
 _INLINE_COND_RE = re.compile(
     r"<!--\s*if:([A-Za-z0-9_]+)\s*-->((?:(?!<!--\s*if:|<!--\s*endif\s*-->)[\s\S])*?)<!--\s*endif\s*-->"
@@ -39,24 +40,38 @@ def _has_codex_bin() -> bool:
     return Path(resolved).is_file() or bool(shutil.which(resolved))
 
 
-def _resolve_reviewer_backend() -> str:
-    mode = os.environ.get("WORKFLOW_REVIEWER", "").strip().lower()
+def _load_workflow_config() -> dict:
+    if not CONFIG_PATH.is_file():
+        return {}
+    try:
+        loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        return loaded if isinstance(loaded, dict) else {}
+    except Exception:
+        return {}
+
+
+def _resolve_reviewer_backend(cfg: dict) -> str:
+    mode = _env_str("WORKFLOW_REVIEWER").lower()
     if mode not in ("auto", "codex", "builtin"):
         mode = "auto"
-        if CONFIG_PATH.is_file():
-            try:
-                loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    cfg_mode = str(loaded.get("reviewer") or "").strip().lower()
-                    if cfg_mode in ("auto", "codex", "builtin"):
-                        mode = cfg_mode
-            except Exception:
-                pass
+        cfg_mode = str(cfg.get("reviewer") or "").strip().lower()
+        if cfg_mode in ("auto", "codex", "builtin"):
+            mode = cfg_mode
     if mode == "builtin":
         return "builtin"
     if mode == "codex":
         return "codex"
     return "codex" if _has_codex_bin() else "builtin"
+
+
+def _resolve_worker_model(cfg: dict) -> str:
+    env_val = _env_str("WORKFLOW_WORKER_MODEL")
+    if env_val:
+        return env_val
+    cfg_val = cfg.get("worker_model")
+    if isinstance(cfg_val, str) and cfg_val.strip():
+        return cfg_val.strip()
+    return DEFAULT_WORKER_MODEL
 
 
 def _state_path() -> Path:
@@ -205,6 +220,7 @@ def _adapt_rules_text(
     *,
     is_windows: bool,
     reviewer_backend: str,
+    worker_model: str = DEFAULT_WORKER_MODEL,
     has_runtime: bool = True,
 ) -> str:
     flags = {
@@ -215,7 +231,7 @@ def _adapt_rules_text(
         "windows": is_windows,
         "posix": not is_windows,
     }
-    return _render_conditionals(text, flags)
+    return _render_conditionals(text, flags).replace("{{worker_model}}", worker_model)
 
 
 def main() -> None:
@@ -257,10 +273,12 @@ def main() -> None:
         print("{}")
         return
 
+    cfg = _load_workflow_config()
     rules_text = _adapt_rules_text(
         rules_text,
         is_windows=(os.name == "nt"),
-        reviewer_backend=_resolve_reviewer_backend(),
+        reviewer_backend=_resolve_reviewer_backend(cfg),
+        worker_model=_resolve_worker_model(cfg),
         has_runtime=_has_runtime(),
     )
 

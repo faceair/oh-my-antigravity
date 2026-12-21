@@ -292,7 +292,7 @@ def main() -> None:
 
     if learned_text and remaining > 200:
         pointer = f"... (truncated; search full learned notes on demand with rg at {learned_path})"
-        prefix = "## Learned Lessons (newest-first; verify against repo before relying)\n"
+        prefix = "## Learned Lessons (newest-first)\n"
         if len(prefix) + len(learned_text) <= remaining:
             sections.append(prefix + learned_text)
         else:

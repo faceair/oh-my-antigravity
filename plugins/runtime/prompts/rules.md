@@ -68,12 +68,10 @@ Each conversation runs in its own persistent **Bun JS subprocess**:
 A compact `<prelude-guide>` with full API details is appended once on first use—never repeat successful setup.
 
 <!-- if:browser -->
-- **`browser` (Chrome Relay Only)**: Use the built-in `browser` subagent for isolated previews. Use `agy-eval`'s `browser` exclusively for the user's **real logged-in Chrome** (`await browser.open({ name, url })`). Open a dedicated background tab and batch multi-step flows in `tab.run(...)`. Run `agy-eval install-relay` if disconnected.
+- **`browser` (Chrome Relay Only)**: Use the built-in `browser` subagent for isolated previews. Use `agy-eval`'s `browser` exclusively for the user's **real logged-in Chrome** in a dedicated background tab. Run `agy-eval install-relay` if disconnected.
 <!-- endif -->
 <!-- if:computer -->
-- **`computer` (macOS / Linux / Windows)**: Use for native desktop apps, simulators, and OS dialogs instead of AppleScript or `screencapture`.
-  - Preferred order: semantic AX (`win.ax()` → `win.ref("eN").press()`) in background mode → native menu bar (`win.menu.select(path)`) / keyboard shortcuts → `win.screenshot()` + pixel click.
-  - On macOS permission denials, open `Privacy_Accessibility` / `Privacy_ScreenCapture` via `computer.apps.open(...)` and remind the user to `Cmd+Q` restart Antigravity.
+- **`computer` (macOS / Linux / Windows)**: Use for native desktop apps, simulators, and OS dialogs instead of AppleScript or `screencapture`. Prefer background semantic AX → native menu bar / shortcuts → screenshot + pixel click. On macOS permission denials, open `Privacy_Accessibility` / `Privacy_ScreenCapture` via `computer.apps.open(...)` and remind the user to `Cmd+Q` restart Antigravity.
 <!-- endif -->
 
 ## 3. UI Safety

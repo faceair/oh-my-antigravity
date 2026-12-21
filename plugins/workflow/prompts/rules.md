@@ -3,7 +3,7 @@
 ## 1. Epistemology & Design Decisions
 
 - **First-Principles**: Derive the simplest design from problem constraints, data flow, and physical bounds. Treat existing code as historical implementation; replace flawed designs end-to-end instead of layering onto legacy heuristics.
-- **Core-Path & Proportionality**: Keep the primary path straight and minimal, preserving high-value capabilities and fast paths while handling narrow edge cases with a 1–2 line local guard, early reject, or safe fallback rather than distorting core data structures or adding heavy plumbing.
+- **Core-Path & Proportionality**: Keep the primary path straight and minimal, preserving high-value capabilities and fast paths while handling narrow edge cases with a minimal local guard or safe fallback.
 - **Probe Reality, Recover Intent**: Before locking in a refactor or diagnosis, validate assumptions with quick probes on live/persisted state, runtime outputs, and `git log -S`—classifying incumbent mechanisms as **valid (keep)**, **broken wiring (fix)**, **parallel wheels (consolidate)**, or **dead assumptions (delete)**.
 - **Contradiction Stop**: When an observation contradicts your model of state, protocol, or lifecycle, pause patching and verify the model first. When 2 failed fix attempts share a premise against the same gate, write down that premise and test it directly before writing a third fix (or invoking `-m triage`).
 - **Meta-Configuration Gate**: Present the proposed design or diff before editing prompts, agent definitions, skills, or workflow rules.
@@ -52,4 +52,4 @@ Keep single-file edits under `~50` lines inline on Main. For substantive multi-f
 
 ### Step 4 — Delivery, Commit Boundary & Stop-Time Goal Audit
 - Decouple parallel execution from git commits—never block independent subagent dispatch on intermediate commits, while grouping commits cleanly by logical unit or file lease when commits are requested.
-- At turn exit, the `goal_audit` Stop hook (max 2 rounds) verifies explicit user-goal completeness, fresh verification evidence *after* the final edit, and claim–evidence alignment.
+- At turn exit, the `goal_audit` Stop hook (max 2 rounds) blocks only genuine delivery blockers—dropped primary requirements, missing/stale verification *after* the final edit, and false core completion claims.

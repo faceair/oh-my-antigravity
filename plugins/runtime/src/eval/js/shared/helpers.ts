@@ -60,12 +60,6 @@ export interface SshOptions {
 	check?: boolean;
 }
 
-export interface FetchPageOptions {
-	selector?: string;
-	browser?: boolean;
-	timeout?: number; // seconds, default 20
-}
-
 export interface HelperContext {
 	cwd(): string;
 	env: Map<string, string>;
@@ -93,7 +87,6 @@ export interface HelperBundle {
 	): Promise<string>;
 	sh(cmd: string | string[], options?: ShOptions): Promise<string>;
 	ssh(host: string | string[], cmd: string, options?: SshOptions): Promise<string>;
-	fetchPageFallback(url: string, options?: FetchPageOptions): Promise<string>;
 	env(key?: string, value?: string): string | Record<string, string> | undefined;
 	hasRoot(rawPath: string): boolean;
 }
@@ -667,33 +660,6 @@ export function createHelpers(ctx: HelperContext): HelperBundle {
 			const parts = await Promise.all(hosts.map(runOne));
 			return parts.join("\n\n");
 		},
-		fetchPageFallback: async (url, options = {}) => {
-			const timeoutSec = typeof options.timeout === "number" ? options.timeout : 20;
-			const resp = await fetch(url, {
-				headers: {
-					"User-Agent": "Mozilla/5.0 (compatible; oh-my-antigravity/1.0)",
-					Accept: "text/html,application/xhtml+xml,text/markdown,text/plain,application/json;q=0.9,*/*;q=0.8",
-				},
-				signal: AbortSignal.timeout(timeoutSec * 1000),
-			});
-			const ct = (resp.headers.get("content-type") ?? "").toLowerCase();
-			const raw = await resp.text();
-			if (!resp.ok) {
-				return `[HTTP ${resp.status}] ${resp.url || url}\n${raw}`;
-			}
-			if (!ct.includes("html")) {
-				return raw.trim();
-			}
-			const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(raw);
-			const title = titleMatch ? decodeHtmlEntities(titleMatch[1]!.replace(/\s+/g, " ").trim()) : "";
-			const bodyMatch =
-				/<article\b[^>]*>([\s\S]*?)<\/article>/i.exec(raw) ??
-				/<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(raw) ??
-				/<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(raw);
-			const cleaned = htmlToCompactMarkdown(bodyMatch ? bodyMatch[1]! : raw);
-			const header = title ? `# ${title}\n${resp.url || url}\n\n` : `${resp.url || url}\n\n`;
-			return header + cleaned;
-		},
 		env: (key, value) => {
 			if (!key) {
 				const merged = Object.fromEntries(Object.entries(getMergedEnv(ctx)).sort(([a], [b]) => a.localeCompare(b)));
@@ -777,39 +743,3 @@ function isWriteData(value: unknown): value is string | Blob | ArrayBuffer | Arr
 	);
 }
 
-function decodeHtmlEntities(text: string): string {
-	return text
-		.replace(/&nbsp;/gi, " ")
-		.replace(/&amp;/gi, "&")
-		.replace(/&lt;/gi, "<")
-		.replace(/&gt;/gi, ">")
-		.replace(/&quot;/gi, '"')
-		.replace(/&#39;/gi, "'")
-		.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-		.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(Number.parseInt(h, 16)));
-}
-
-function htmlToCompactMarkdown(html: string): string {
-	const stripped = html
-		.replace(/<!--[\s\S]*?-->/g, "")
-		.replace(/<(script|style|noscript|svg|nav|footer|aside|iframe)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
-		.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, inner) => {
-			const code = decodeHtmlEntities(String(inner).replace(/<[^>]+>/g, "")).trimEnd();
-			return `\n\`\`\`\n${code}\n\`\`\`\n\n`;
-		})
-		.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, lvl, inner) => {
-			const t = decodeHtmlEntities(String(inner).replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
-			return t ? `\n${"#".repeat(Number(lvl))} ${t}\n\n` : "";
-		})
-		.replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_, inner) => {
-			const t = decodeHtmlEntities(String(inner).replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
-			return t ? `- ${t}\n` : "";
-		})
-		.replace(/<br\s*\/?>/gi, "\n")
-		.replace(/<\/(p|div|section|tr|blockquote|ul|ol|table)>/gi, "\n")
-		.replace(/<[^>]+>/g, "");
-	return decodeHtmlEntities(stripped)
-		.replace(/[ \t]+\n/g, "\n")
-		.replace(/\n{3,}/g, "\n\n")
-		.trim();
-}

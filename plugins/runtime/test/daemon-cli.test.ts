@@ -79,19 +79,15 @@ describe("RuntimeDaemon + agy-eval CLI (unified Bun JS runtime)", () => {
 					{ path: "b.txt", after: b1, replacement: "inserted-line" },
 				]);
 				const shOut = await sh("echo ok-sh");
-				const srv = Bun.serve({
-					port: 0,
-					fetch: () =>
-						new Response(
-							"<html><head><title>Doc Page</title></head><body><nav>Nav Noise</nav><script>alert(1)</script><article><h1>Hello</h1><p>Main body text.</p><pre>const x = 1;</pre></article></body></html>",
-							{ headers: { "content-type": "text/html" } },
-						),
-				});
-				let pageMd = "";
+				let fetchPageRequiresChrome = false;
+				const origBrowser = globalThis.browser;
 				try {
-					pageMd = await fetchPage(\`http://127.0.0.1:\${srv.port}/\`, { browser: false });
+					globalThis.browser = { open: async () => { throw new Error("mock-relay-down"); } };
+					await fetchPage("https://example.com/");
+				} catch (e) {
+					fetchPageRequiresChrome = String(e).includes("mock-relay-down");
 				} finally {
-					srv.stop(true);
+					globalThis.browser = origBrowser;
 				}
 				return {
 					files,
@@ -101,12 +97,7 @@ describe("RuntimeDaemon + agy-eval CLI (unified Bun JS runtime)", () => {
 					untouched,
 					edited,
 					shOut,
-					fetchPageOk:
-						pageMd.includes("# Doc Page") &&
-						pageMd.includes("# Hello") &&
-						pageMd.includes("Main body text.") &&
-						!pageMd.includes("Nav Noise") &&
-						!pageMd.includes("alert(1)"),
+					fetchPageRequiresChrome,
 					hasLsp: typeof lsp.symbols === "function",
 				};
 				`,
@@ -118,7 +109,7 @@ describe("RuntimeDaemon + agy-eval CLI (unified Bun JS runtime)", () => {
 			expect(p3.stdout).toContain("untouched: true");
 			expect(p3.stdout).toContain("Edited 1 file(s)");
 			expect(p3.stdout).toContain("ok-sh");
-			expect(p3.stdout).toContain("fetchPageOk: true");
+			expect(p3.stdout).toContain("fetchPageRequiresChrome: true");
 			expect(p3.stdout).toContain("hasLsp: true");
 			expect(fs.readFileSync(path.join(ws, "a.txt"), "utf8")).toBe("alpha\nBETA\nGAMMA\n");
 			expect(fs.readFileSync(path.join(ws, "b.txt"), "utf8")).toBe("hello world\ninserted-line\nfoo bar\n");

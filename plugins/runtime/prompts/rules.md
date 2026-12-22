@@ -51,7 +51,9 @@ Each conversation runs in its own persistent **Bun JS subprocess**:
 **Shell, Remote<!-- if:any_ui -->, Web & UI Globals<!-- endif --><!-- if:no_ui --> & Web Helpers<!-- endif -->**
 - `await sh("go test ./...")` — run a shell command in the workspace.
 - `await ssh(["srv-1", "srv-2"], "uptime")` — run parallel multi-host SSH commands.
-- `await fetchPage("https://...")` — <!-- if:browser -->extract clean Markdown via an ephemeral tab in the user's real logged-in Chrome (auto-closes; falls back to `fetch()`; use native `fetch()` for JSON APIs).<!-- endif --><!-- if:no_browser -->fetch and extract clean Markdown from a web page (use native `fetch()` for JSON APIs).<!-- endif -->
+<!-- if:browser -->
+- `await fetchPage("https://...")` — extract clean Markdown via an ephemeral tab in the user's real logged-in Chrome (auto-closes; use native `fetch()` for raw URLs or JSON APIs).
+<!-- endif -->
 <!-- if:both_ui -->
 - Domain globals: `browser`, `computer`.
 <!-- endif -->

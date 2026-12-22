@@ -77,116 +77,294 @@ if (!globalThis.__omp_js_prelude_loaded__) {
 	const sh = async (cmd, opts) => callHelper("sh", cmd, opts);
 	const ssh = async (host, cmd, opts) => callHelper("ssh", host, cmd, opts);
 	const fetchPage = async (url, opts = {}) => {
+		if (!globalThis.browser) {
+			throw new Error("fetchPage() requires real Chrome (browser). Run `agy-eval install-relay`, or use native fetch() for raw URLs/JSON APIs.");
+		}
 		const options = opts && typeof opts === "object" ? opts : {};
 		const selector = typeof options.selector === "string" ? options.selector : "";
-		const isRawUrl = /\.(json|txt|md|yaml|yml|xml|csv)(\?.*)?$/i.test(String(url));
-		const tryBrowser =
-			options.browser === true || (options.browser !== false && !isRawUrl && Boolean(globalThis.browser));
-		if (tryBrowser && globalThis.browser) {
-			const tabName = `__fetch_${Math.random().toString(36).slice(2, 8)}`;
-			let tab = null;
-			try {
-				tab = await globalThis.browser.open({ name: tabName, url: String(url) });
-				// Adaptive SPA settle: skip waiting if page already has >=150 chars of text
-				const deadline = Date.now() + 1500;
-				let prevLen = -1;
-				while (Date.now() < deadline) {
-					const curLen = await tab.evaluate(() => (document.body?.innerText || "").trim().length);
-					if (curLen >= 150 && (prevLen === -1 || curLen === prevLen)) break;
-					prevLen = curLen;
-					await sleep(250);
-				}
-				const extracted = await tab.evaluate(sel => {
-					const NOISE = "script,style,noscript,svg,canvas,iframe,nav,footer,header,aside,[aria-hidden='true'],.sidebar,.toc,.breadcrumb";
-					const pickRoot = () => {
-						if (sel) {
-							const exact = document.querySelector(sel);
-							if (exact) return exact;
+		const tabName = `__fetch_${Math.random().toString(36).slice(2, 8)}`;
+		let tab = null;
+		try {
+			tab = await globalThis.browser.open({ name: tabName, url: String(url) });
+			// Adaptive SPA settle: skip waiting if page already has >=150 chars of text
+			const deadline = Date.now() + 1500;
+			let prevLen = -1;
+			while (Date.now() < deadline) {
+				const curLen = await tab.evaluate(() => (document.body?.innerText || "").trim().length);
+				if (curLen >= 150 && (prevLen === -1 || curLen === prevLen)) break;
+				prevLen = curLen;
+				await sleep(250);
+			}
+			const extracted = await tab.evaluate(sel => {
+				const NOISE =
+					"script,style,noscript,svg,canvas,iframe,nav,footer,aside,dialog,[hidden],[aria-hidden='true'],[role='navigation'],[role='contentinfo'],[role='complementary'],[role='dialog'],.sidebar,.toc,.breadcrumb,.sr-only,.visually-hidden";
+				const CHROME_ANCESTOR =
+					"nav,header,footer,aside,dialog,[hidden],[aria-hidden='true'],[role='navigation'],[role='banner'],[role='contentinfo'],[role='complementary'],[role='dialog']";
+				const CHROME_RE =
+					/\b(?:nav|navbar|header|footer|sidebar|aside|menu|comment|comments|related|modal|popup|cookie|consent|breadcrumb|breadcrumbs|toc|table-of-contents|pagination|share|social)\b/i;
+				const isHiddenLive = el =>
+					!el.closest("details:not([open])") &&
+					!el.checkVisibility() &&
+					getComputedStyle(el).display !== "contents";
+				const textScore = el => {
+					const txt = (el.innerText || "").trim();
+					if (txt.length < 120 || txt.length > 200000) return 0;
+					let linkLen = 0;
+					for (const a of el.querySelectorAll("a")) linkLen += (a.innerText || "").length;
+					const ratio = Math.min(1, linkLen / Math.max(1, txt.length));
+					return Math.max(0, txt.length - linkLen) * (1 - ratio);
+				};
+				const pickDominant = selector => {
+					const matched = [];
+					for (const el of document.querySelectorAll(selector)) {
+						if (el.closest("aside,footer,nav") || el.hidden || isHiddenLive(el)) continue;
+						const len = (el.innerText || "").trim().length;
+						if (len === 0) continue;
+						matched.push({ el, len });
+					}
+					const top = matched.filter(c => !matched.some(o => o !== c && o.el.contains(c.el)));
+					if (top.length === 1) return top[0].len >= 120 ? top[0].el : null;
+					if (top.length > 1) {
+						const totalLen = top.reduce((sum, c) => sum + c.len, 0);
+						top.sort((a, b) => b.len - a.len);
+						if (top[0].len >= 200 && top[0].len >= totalLen * 0.65) return top[0].el;
+					}
+					return null;
+				};
+				const pickRoot = () => {
+					if (sel) {
+						const exact = document.querySelector(sel);
+						if (exact) return exact;
+					}
+					for (const q of [
+						"article",
+						".markdown-body",
+						".prose",
+						".post-content",
+						".doc-content",
+						".entry-content",
+						".article-content",
+					]) {
+						const hit = pickDominant(q);
+						if (hit) return hit;
+					}
+					for (const q of ["main", "[role='main']", "#main-content", "#content"]) {
+						const el = document.querySelector(q);
+						if (el && !el.hidden && !isHiddenLive(el) && (el.innerText || "").trim().length >= 120) return el;
+					}
+					// Readability-lite: prefer tighter, high non-link-text containers outside site chrome
+					let best = document.body;
+					let bestScore = 0;
+					for (const el of document.querySelectorAll("section,div")) {
+						if (el.closest(CHROME_ANCESTOR) || isHiddenLive(el)) continue;
+						if (CHROME_RE.test(`${el.getAttribute("class") || ""} ${el.id || ""}`)) continue;
+						const rawLen = (el.textContent || "").length;
+						if (rawLen < 120 || rawLen > 250000) continue;
+						const score = textScore(el);
+						if (score > bestScore || (best && best !== document.body && best.contains(el) && score >= bestScore * 0.99)) {
+							bestScore = score;
+							best = el;
 						}
-						for (const q of ["article", "main", "[role='main']", ".markdown-body", ".prose", ".post-content", ".doc-content"]) {
-							const el = document.querySelector(q);
-							if (el && (el.innerText || "").trim().length >= 120) return el;
-						}
-						// Readability-lite: pick highest text-density block (textLen * (1 - linkRatio))
-						let best = document.body;
-						let bestScore = 0;
-						for (const el of document.querySelectorAll("section,div")) {
-							const txt = (el.innerText || "").trim();
-							if (txt.length < 200 || txt.length > 200000) continue;
-							let linkLen = 0;
-							for (const a of el.querySelectorAll("a")) linkLen += (a.innerText || "").length;
-							const score = txt.length * Math.max(0.1, 1 - linkLen / Math.max(1, txt.length));
-							if (score > bestScore) {
-								bestScore = score;
-								best = el;
+					}
+					return best || document.body;
+				};
+				const preText = node => {
+					let out = "";
+					for (const ch of node.childNodes) {
+						if (ch.nodeType === 3) out += ch.nodeValue || "";
+						else if (ch.nodeType === 1) {
+							const t = ch.tagName.toLowerCase();
+							if (t === "br") out += "\n";
+							else {
+								const sub = preText(ch);
+								out += sub;
+								if ((t === "div" || t === "p" || t === "li" || t === "tr") && sub && !sub.endsWith("\n")) out += "\n";
 							}
 						}
-						return best || document.body;
+					}
+					return out;
+				};
+				const extractRoot = target => {
+					const clone = target.cloneNode(true);
+					const origEls = target.querySelectorAll("*");
+					const cloneEls = clone.querySelectorAll("*");
+					if (origEls.length === cloneEls.length) {
+						const hiddenClones = [];
+						for (let i = 0; i < origEls.length; i++) {
+							const orig = origEls[i];
+							if (orig.closest("details:not([open])") || orig.checkVisibility({ visibilityProperty: true })) continue;
+							const cs = getComputedStyle(orig);
+							if (cs.display !== "contents" && !orig.checkVisibility()) {
+								hiddenClones.push(cloneEls[i]);
+							} else if (cs.visibility !== "visible") {
+								for (const ch of Array.from(cloneEls[i].childNodes)) {
+									if (ch.nodeType === 3) ch.remove();
+								}
+							}
+						}
+						for (const el of hiddenClones) el.remove();
+					}
+					for (const h of Array.from(clone.querySelectorAll("header"))) {
+						const inContent = Boolean(h.closest("article,main"));
+						const hasH1 = Boolean(h.querySelector("h1"));
+						const hasNav = Boolean(h.querySelector("nav,[role='navigation']"));
+						const isBanner = h.getAttribute("role") === "banner";
+						if (isBanner ? !inContent || !hasH1 : inContent ? hasNav && !hasH1 : !hasH1 || hasNav) h.remove();
+					}
+					for (const n of Array.from(clone.querySelectorAll(NOISE))) n.remove();
+					const renderChildren = (node, listCtx) =>
+						Array.from(node.childNodes)
+							.map(ch => toMd(ch, listCtx))
+							.join("");
+					const renderLi = (node, ctx) => {
+						const indent = ctx.indent;
+						const marker = ctx.ordered ? `${ctx.index}. ` : "- ";
+						const childIndent = `${indent}${" ".repeat(marker.length)}`;
+						const nextCtx = { ...ctx, indent: childIndent };
+						const headParts = [];
+						const subBlocks = [];
+						for (const ch of node.childNodes) {
+							const ct = ch.nodeType === 1 ? ch.tagName.toLowerCase() : "";
+							if (ct === "ul" || ct === "ol" || ct === "pre") {
+								const sub = toMd(ch, nextCtx).replace(/^\n+|\n+$/g, "");
+								if (sub) subBlocks.push(ct === "pre" ? sub.split("\n").map(l => (l ? `${childIndent}${l}` : "")).join("\n") : sub);
+							} else {
+								headParts.push(toMd(ch, nextCtx));
+							}
+						}
+						const head = headParts.join("").replace(/[ \t]*\n[ \t]*/g, " ").replace(/[ \t]{2,}/g, " ").trim();
+						if (!head && subBlocks.length === 0) return "";
+						const line = head ? `${indent}${marker}${head}` : `${indent}${marker.trimEnd()}`;
+						return subBlocks.length ? `${line}\n${subBlocks.join("\n")}` : line;
 					};
-					const root = pickRoot();
-					if (!root) return { title: document.title || "", url: location.href, text: "" };
-					const clone = root.cloneNode(true);
-					for (const n of clone.querySelectorAll(NOISE)) n.remove();
-					const toMd = node => {
+					const toMd = (node, listCtx = null) => {
 						if (node.nodeType === 3) return node.nodeValue || "";
 						if (node.nodeType !== 1) return "";
 						const tag = node.tagName.toLowerCase();
 						if (tag === "br") return "\n";
+						if (tag === "hr") return "\n\n---\n\n";
 						if (tag === "pre") {
-							const code = (node.innerText || node.textContent || "").trimEnd();
-							return `\n\`\`\`\n${code}\n\`\`\`\n\n`;
+							const codeEl = node.querySelector("code");
+							const cls = `${codeEl?.getAttribute("class") || ""} ${node.getAttribute("class") || ""} ${node.parentElement?.getAttribute("class") || ""}`;
+							const langMatch = /(?:^|\s)(?:language|lang|highlight-source)-([a-z0-9_+#-]+)/i.exec(cls);
+							const lang = langMatch ? langMatch[1] : "";
+							const code = preText(node).replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, "");
+							if (!code) return "";
+							const runs = code.match(/`+/g);
+							const fence = "`".repeat(Math.max(3, runs ? Math.max(...runs.map(r => r.length)) + 1 : 3));
+							return `\n\n${fence}${lang}\n${code}\n${fence}\n\n`;
 						}
 						if (tag === "code") {
-							const t = (node.textContent || "").trim();
-							return t ? `\`${t}\`` : "";
+							const t = (node.textContent || "").replace(/\r?\n/g, " ").trim();
+							if (!t) return "";
+							const runs = t.match(/`+/g);
+							const tick = "`".repeat(runs ? Math.max(...runs.map(r => r.length)) + 1 : 1);
+							const pad = t.startsWith("`") || t.endsWith("`") ? " " : "";
+							return `${tick}${pad}${t}${pad}${tick}`;
 						}
-						const inner = Array.from(node.childNodes).map(toMd).join("");
+						if (tag === "ul" || tag === "ol") {
+							const ordered = tag === "ol";
+							const indent = listCtx ? listCtx.indent : "";
+							let idx = ordered ? Math.max(1, Number.parseInt(node.getAttribute("start") || "1", 10) || 1) : 1;
+							const items = [];
+							for (const ch of node.childNodes) {
+								if (ch.nodeType === 1 && ch.tagName.toLowerCase() === "li") {
+									const rendered = renderLi(ch, { indent, ordered, index: idx++ });
+									if (rendered) items.push(rendered);
+								}
+							}
+							return items.length ? `\n${items.join("\n")}\n${indent === "" ? "\n" : ""}` : "";
+						}
+						if (tag === "table") {
+							const rows = [];
+							let hasHeaderRow = false;
+							const collectRows = (el, inThead) => {
+								for (const ch of el.childNodes) {
+									if (ch.nodeType !== 1) continue;
+									const ct = ch.tagName.toLowerCase();
+									if (ct === "thead") collectRows(ch, true);
+									else if (ct === "tbody" || ct === "tfoot") collectRows(ch, false);
+									else if (ct === "tr") {
+										const cellEls = Array.from(ch.children).filter(c => {
+											const t = c.tagName.toLowerCase();
+											return t === "th" || t === "td";
+										});
+										if (cellEls.length === 0) continue;
+										const cells = cellEls.map(c =>
+											renderChildren(c, null).replace(/\s+/g, " ").trim().replace(/\|/g, "\\|"),
+										);
+										if (cells.every(c => !c)) continue;
+										if (rows.length === 0 && (inThead || cellEls.some(c => c.tagName.toLowerCase() === "th"))) {
+											hasHeaderRow = true;
+										}
+										rows.push(cells);
+									}
+								}
+							};
+							collectRows(node, false);
+							if (rows.length === 0) return "";
+							const width = Math.max(...rows.map(r => r.length));
+							const pad = r => `| ${Array.from({ length: width }, (_, i) => r[i] ?? "").join(" | ")} |`;
+							const out = [pad(rows[0])];
+							if (hasHeaderRow || rows.length >= 2) {
+								out.push(`| ${Array.from({ length: width }, () => "---").join(" | ")} |`);
+							}
+							for (let i = 1; i < rows.length; i++) out.push(pad(rows[i]));
+							return `\n\n${out.join("\n")}\n\n`;
+						}
+						const inner = renderChildren(node, listCtx);
 						if (/^h[1-6]$/.test(tag)) {
 							const lvl = Number(tag[1]);
 							const t = inner.replace(/\s+/g, " ").trim();
-							return t ? `\n${"#".repeat(lvl)} ${t}\n\n` : "";
+							return t ? `\n\n${"#".repeat(lvl)} ${t}\n\n` : "";
 						}
 						if (tag === "a") {
-							const href = node.getAttribute("href") || "";
+							const href = (node.getAttribute("href") || "").trim();
 							const t = inner.replace(/\s+/g, " ").trim();
 							if (!t) return "";
-							if (!href || href.startsWith("#") || href.startsWith("javascript:")) return t;
+							if (!href || href.startsWith("#") || /^javascript:/i.test(href)) return t;
 							try {
-								return `[${t}](${new URL(href, location.href).href})`;
+								const resolved = new URL(href, document.baseURI || location.href).href.replace(/\(/g, "%28").replace(/\)/g, "%29");
+								return `[${t}](${resolved})`;
 							} catch {
 								return t;
 							}
+						}
+						if (tag === "blockquote") {
+							const t = inner.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+							return t
+								? `\n\n${t.split("\n").map(line => (line ? `> ${line}` : ">")).join("\n")}\n\n`
+								: "";
 						}
 						if (tag === "li") {
 							const t = inner.replace(/\s+/g, " ").trim();
 							return t ? `- ${t}\n` : "";
 						}
-						if (tag === "tr") {
-							const cells = Array.from(node.children).map(c => (c.innerText || c.textContent || "").replace(/\s+/g, " ").trim());
-							return cells.length ? `| ${cells.join(" | ")} |\n` : "";
-						}
-						if (["p", "div", "section", "blockquote", "ul", "ol", "table"].includes(tag)) {
+						if (["p", "div", "section", "article", "main", "figure", "figcaption", "details", "summary", "dl", "dt", "dd"].includes(tag)) {
 							const t = inner.trim();
-							return t ? `\n${t}\n` : "";
+							return t ? `\n\n${t}\n\n` : "";
 						}
 						return inner;
 					};
-					const md = toMd(clone).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-					return { title: document.title || "", url: location.href, text: md };
-				}, selector);
-				const header = extracted.title ? `# ${extracted.title}\n${extracted.url}\n\n` : `${extracted.url}\n\n`;
-				return header + (extracted.text || "");
-			} catch (err) {
-				if (options.browser === true) throw err;
-			} finally {
-				if (tab) {
-					try {
-						await tab.close();
-					} catch {}
+					return toMd(clone).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+				};
+				const root = pickRoot();
+				if (!root) return { title: document.title || "", url: location.href, text: "" };
+				let md = extractRoot(root);
+				if (!sel && md.length < 40 && root !== document.body && document.body) {
+					md = extractRoot(document.body);
 				}
+				return { title: document.title || "", url: location.href, text: md };
+			}, selector);
+			const header = extracted.title ? `# ${extracted.title}\n${extracted.url}\n\n` : `${extracted.url}\n\n`;
+			return header + (extracted.text || "");
+		} finally {
+			if (tab) {
+				try {
+					await tab.close();
+				} catch {}
 			}
 		}
-		return await callHelper("fetchPageFallback", String(url), options);
 	};
 	const env = (key, value) => callHelper("env", key, value);
 	const sleep = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, Number(ms) || 0)));

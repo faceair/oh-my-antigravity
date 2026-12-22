@@ -38,7 +38,7 @@ Claude Code、Cursor 都有记忆了，我们的记忆系统不仅全自动，�
 
 - **自带锚点的编译器级 LSP（`lsp`）**：自动发现并池化 21+ 种主流语言服务器（`gopls`、`rust-analyzer`、`typescript-language-server`、`basedpyright`/`pyright`、`clangd`、`sourcekit-lsp` 等），提供 `lsp.symbols`（文件大纲）、`lsp.refs`、`lsp.calls`（调用链树）、`lsp.def`、`lsp.hover`、`lsp.diag`、`lsp.actions` 与安全跨文件 `lsp.rename(..., { apply: true })`。每个符号范围和引用位置**自带 `line#hh` 锚点**，可直接送进 `editMany` 实现**零读盘删函数、改调用点**。
 - **Hashline 批量切片读与原子批改（`readMany` / `editMany`）**：一次切片读取多文件指定行段（`readMany(["a.go:45-76", "b.go:1-60"])`）并附带 `45#a3|` 内容哈希锚点；`editMany` 按 `start`/`end`/`after` 精准替换、插入或删除（`""`），**告别在输出里大段复述旧代码**，支持单文件原子落盘，并在 LSP 已热启时自动附带 `[LSP errors]` 实时编译报错。
-- **自带研发与运维全套原语**：多目录并发 `rg()`、`glob()`、`sh()`、**多机并发 `ssh(["prod-1", "prod-2"], "...")`**，以及 **`fetchPage(url)`**（通过你已登录的真实 Chrome 后台标签页提取干净 Markdown 正文并自动关标签，未连 Chrome 时自动降级 `fetch()`）。
+- **自带研发与运维全套原语**：多目录并发 `rg()`、`glob()`、`sh()`、**多机并发 `ssh(["prod-1", "prod-2"], "...")`**，以及 **`fetchPage(url)`**（通过你已登录的真实 Chrome 后台标签页提取干净 Markdown 正文并自动关标签）。
 - **数据常驻内存，随问随算**：大日志、JSON/CSV、`bun:sqlite` 数据库读进内存一次，先在 JS 里过滤聚合再返回精炼结果，不让长输出撑爆上下文。
 - **直接操控你「已登录」的真实 Chrome（`browser`）**：不用重启浏览器、不用重新扫码过 2FA，直接在日常 Chrome 后台静默开标签页操作内网后台或云控制台。
 - **后台「不抢鼠标」操控原生桌面应用（`computer` — macOS / Linux / Windows）**：你在前台正常写代码、聊微信，Agent 在后台通过系统无障碍树（macOS `AXUIElement` / Linux X11·Wayland `AT-SPI` / Windows `UI Automation`）、原生菜单栏和截图自动点测模拟器、Flutter/Electron 桌面端或系统软件——**不抢光标、不切焦点**。

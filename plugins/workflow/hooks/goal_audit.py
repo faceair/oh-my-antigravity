@@ -430,7 +430,7 @@ def parse_verdict(reply: str) -> tuple[str | None, str, dict[str, Any] | None]:
         return "pass", "", capture
     if not gaps_raw:
         return None, "", None
-    # Normalize to bullet items (max 3)
+    # Normalize to bullet items
     items: list[str] = []
     current: list[str] = []
     for line in gaps_raw.splitlines():
@@ -444,7 +444,7 @@ def parse_verdict(reply: str) -> tuple[str | None, str, dict[str, Any] | None]:
         items.append("\n".join(current))
     if not items:
         return None, "", None
-    return verdict, "\n\n".join(items[:3]), capture
+    return verdict, "\n\n".join(items), capture
 
 
 def _load_memory_store() -> tuple[Any, Any] | None:

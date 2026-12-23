@@ -54,7 +54,7 @@ Default is **no capture** (omit `CAPTURE:`). Append `CAPTURE:` ONLY if this turn
 - NEVER leak internal `[S<n>]` step numbers; cite recognizable quotes, command outputs, or `path:line` locations.
 - Keep literal `VERDICT:`, `GAPS:`, and `CAPTURE:` markers (`VERDICT: gaps` blocks termination and forwards `GAPS:` to Main; `VERDICT: pass` finishes the turn cleanly).
 - Do NOT include an item in `GAPS:` to demand user sign-off or force speculative defenses when a trade-off depends on an unconfirmed production/business prerequisite or conflicting constraints—if Main has already addressed it or is asking the user, omit that item.
-- Return ONLY one format below (max 3 material gaps; omit empty keys or omit `CAPTURE:` entirely):
+- Return ONLY one format below (omit empty keys or omit `CAPTURE:` entirely):
 
 ```
 VERDICT: pass

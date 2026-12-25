@@ -2,7 +2,7 @@
 
 `agy-eval` (in `$PATH`, run via `run_command`) is available identically to Main and `worker` subagents. It is backed by one on-demand local daemon that pools warm LSP servers and auto-exits after 30 minutes of inactivity.
 
-## 1. Stateful JS Eval (`agy-eval`) — Default for LSP, File Ops & Chained Work
+## 1. Stateful JS Eval (`agy-eval`) — LSP, Anchor Edits & Scripted Chains
 
 Each conversation runs in its own persistent **Bun JS subprocess**:
 - `process.cwd()` matches the active workspace.
@@ -19,9 +19,10 @@ Each conversation runs in its own persistent **Bun JS subprocess**:
 ### Recommended Workflow by Case
 - **Code exploration & refactoring**: Start with `lsp.symbols` / `lsp.refs` / `lsp.calls` / `lsp.def` first—compiler-exact, compact, and every symbol span/location includes `line#hh` anchors that plug directly into `editMany` for zero-read symbol deletions or call-site updates.
 - **Reading / investigating code**: Issue parallel native `read_file` calls in one turn (each gets 800 lines / 46 KB with zero truncation)—no need to squeeze large read-only dumps through `agy-eval`.
-- **Editing code or chaining `lsp`/`rg`/JS logic**: Use `agy-eval`—fetch `#hh` anchors for only the target hunks via `readMany(["a.go:45-90", ...])` (or `lsp.*` / `rg`), then `editMany` → `lsp.diag` / `sh` in one call. If you already read a file with `read_file`, either edit directly with `editMany({ path, target, replacement })` for small changes, or fetch just the boundary anchors via `readMany(["a.go:45", "a.go:90"])` for large block replacements/deletions.
+- **Small edits in files already read with `read_file`**: Issue parallel native `edit_file` calls directly (use `editMany({ path, target, replacement })` only when you want warm `[LSP errors]` or atomic batching with other `agy-eval` steps).
+- **Large edits or chained `lsp`/`rg`/JS logic**: Use `agy-eval`—fetch boundary `#hh` anchors via `readMany(["a.go:45", "a.go:90"])` (or directly from `lsp.*` / `rg`), then `editMany` → `lsp.diag` / `sh` in one call.
 - **Wide literal or non-code search**: Use `rg(pats, { path: ["dir1", "dir2"] })`, filtering or grouping large outputs in JS before returning.
-- **Single interactive CLIs**: Use `run_command` directly.
+- **Standalone CLIs, builds, or tests**: Run directly via `run_command` (parallelize independent calls); use `sh()` inside `agy-eval` only when chaining with JS logic, LSP, or edits.
 
 ### Canonical Helpers
 

@@ -633,6 +633,7 @@ describe("browser Eval prelude (Chrome Relay only)", () => {
 
 		const status = await getBrowserStatus(session.sessionId, stateDir);
 		expect(status.mode).toBe("relay");
+		expect(status.relayConnected).toBe(true);
 		expect(status.relayEndpoints.length).toBe(1);
 		expect(status.relayEndpoints[0]?.ready).toBe(true);
 	}, 30_000);

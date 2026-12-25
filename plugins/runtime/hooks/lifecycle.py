@@ -24,6 +24,74 @@ def _is_truthy_env(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
 
 
+_ENDPOINT_FILE_RE = re.compile(r"^(\d+)-(\d+)$")
+
+
+def _is_pid_alive(pid: int) -> bool:
+    if pid < 1:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            process_query_limited_info = 0x1000
+            still_active = 259
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+            kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            handle = kernel32.OpenProcess(process_query_limited_info, False, pid)
+            if not handle:
+                return False
+            try:
+                exit_code = wintypes.DWORD()
+                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return False
+                return exit_code.value == still_active
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _has_live_relay_endpoint(endpoints_dir: Path) -> bool:
+    try:
+        entries = list(endpoints_dir.iterdir())
+    except OSError:
+        return False
+    for entry in entries:
+        match = _ENDPOINT_FILE_RE.match(entry.name)
+        if not match:
+            continue
+        pid = int(match.group(1))
+        port = int(match.group(2))
+        if 1 <= port <= 65535 and _is_pid_alive(pid):
+            return True
+    return False
+
+
+def _has_browser_relay() -> bool:
+    if os.environ.get("OMP_BROWSER_RELAY_URL", "").strip():
+        return True
+    state_dir = _state_dir()
+    if (state_dir / "browser-relay" / "extension" / "manifest.json").is_file():
+        return True
+    if _has_live_relay_endpoint(state_dir / "browser-relay" / "endpoints"):
+        return True
+    return _has_live_relay_endpoint(Path.home() / ".omp" / "browser-relay" / "endpoints")
+
+
 def _feature_flags() -> tuple[bool, bool]:
     cfg_browser = True
     cfg_computer = True
@@ -233,10 +301,11 @@ def _maybe_build_rules_injection(payload: dict[str, Any], prev: dict[str, Any]) 
     if not text:
         return None, prev_epoch
     browser_enabled, computer_enabled = _feature_flags()
+    browser_rules_enabled = browser_enabled and _has_browser_relay()
     text = _adapt_rules_text(
         text,
         is_windows=(os.name == "nt"),
-        browser_enabled=browser_enabled,
+        browser_enabled=browser_rules_enabled,
         computer_enabled=computer_enabled,
     )
     return text, epoch

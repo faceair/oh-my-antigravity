@@ -32,8 +32,11 @@ export interface BrowserPreludeOptions {
 
 export interface BrowserStatusReport {
 	mode: "relay";
+	/** True when at least one discovered relay endpoint reports HTTP 2xx (Chrome extension said hello). */
+	relayConnected: boolean;
 	activeSessionCount: number;
 	activeTabCount: number;
+	/** Lazily opened Puppeteer client connections held by the daemon (0 until a tab is opened). */
 	activeBrowserCount: number;
 	sessionId?: string;
 	tabs: Array<{ sessionId: string; name: string; url: string }>;
@@ -79,6 +82,7 @@ export async function getBrowserStatus(sessionId?: string, stateDir = getDefault
 	}
 	return {
 		mode: "relay",
+		relayConnected: relayEndpoints.some(endpoint => endpoint.ready),
 		activeSessionCount,
 		activeTabCount,
 		activeBrowserCount: getActiveBrowserInstances().length,

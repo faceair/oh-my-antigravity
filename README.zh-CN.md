@@ -155,7 +155,7 @@ cd oh-my-antigravity
 > - **Python 3.9+** — 仅用标准库即可运行 `workflow` 与 `memory`（不装运行时可传 `--skip-runtime` / `-SkipRuntime`）。
 > - **[Bun](https://bun.sh)** — 安装 `runtime` 的唯一必需依赖（提供 `agy-eval`、Hashline `readMany`/`editMany`、`lsp`、`rg`、`sh`/`ssh`、`fetchPage`）。
 > - **[Rust](https://rustup.rs)** *(可选)* — 仅用于编译原生桌面 `computer` 扩展。若本机未装 `cargo`（或传了 `--no-computer` / `-NoComputer`），安装脚本会自动禁用 `computer` 并正常安装其余 `runtime` 能力。
-> - **浏览器扩展与同类插件共存** — Chrome Relay 默认**不注册**（仅在显式传 `--with-browser-relay` / `-WithBrowserRelay` 时启用；传 `--no-browser` / `-NoBrowser` 可彻底禁用 `browser` 避免与已有浏览器工具重叠）。若本机已装同类批量读写插件（如 `agy-fast`），建议停用其一避免规则冲突。
+> - **浏览器扩展与同类插件共存** — Chrome Relay 默认不注册，仅在显式传 `--with-browser-relay` / `-WithBrowserRelay` 时启用；`browser` / `fetchPage` 规则也只在检测到已安装扩展或在线 relay 时才注入。如果你已在用 `ego lite` 等独立浏览器，两者可以共存：这里只负责主 Chrome 和 `agy-eval` 脚本里的网页操作；传 `--no-browser` / `-NoBrowser`（或设 `OMP_RUNTIME_DISABLE_BROWSER=1`）可彻底关闭。若本机已装同类批量读写插件（如 `agy-fast`），建议停用其一避免规则冲突。
 > - **[Codex CLI](https://github.com/openai/codex)** *(可选)* — 启用 `agy-reviewer` 跨模型审查（`npm i -g @openai/codex && codex login`；自动探测 `PATH`、npm 全局路径及 Windows 版 Codex Desktop）。若未安装 Codex CLI，`workflow` 会自动降级使用内置只读 `reviewer` 子代理（也可用 `--reviewer auto|codex|builtin` / `-Reviewer auto|codex|builtin` 显式指定）。
 
 一行命令检查就绪状态：

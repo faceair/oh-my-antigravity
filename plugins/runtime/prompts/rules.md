@@ -52,7 +52,7 @@ Each conversation runs in its own persistent **Bun JS subprocess**:
 - `await sh("go test ./...")` — run a shell command in the workspace.
 - `await ssh(["srv-1", "srv-2"], "uptime")` — run parallel multi-host SSH commands.
 <!-- if:browser -->
-- `await fetchPage("https://...")` — extract clean Markdown via an ephemeral tab in the user's real logged-in Chrome (auto-closes; use native `fetch()` for raw URLs or JSON APIs).
+- `await fetchPage("https://...")` — extract clean Markdown via an ephemeral tab in the user's daily Chrome (auto-closes; use native `fetch()` for raw URLs or JSON APIs).
 <!-- endif -->
 <!-- if:both_ui -->
 - Domain globals: `browser`, `computer`.
@@ -70,7 +70,7 @@ Each conversation runs in its own persistent **Bun JS subprocess**:
 A compact `<prelude-guide>` with full API details is appended once on first use—never repeat successful setup.
 
 <!-- if:browser -->
-- **`browser` (Chrome Relay Only)**: Use the built-in `browser` subagent for isolated previews. Use `agy-eval`'s `browser` exclusively for the user's **real logged-in Chrome** in a dedicated background tab. Run `agy-eval install-relay` if disconnected.
+- **`browser` & `fetchPage` (Chrome Relay)**: Drives the user's everyday Chrome in a background tab (existing tabs, logins, extensions) directly inside `agy-eval` JS. Use it when a task needs the user's Chrome state or chains with local code/data; otherwise follow the user's preferred browser tool (or the built-in `browser` subagent for isolated previews). Run `agy-eval install-relay` if disconnected.
 <!-- endif -->
 <!-- if:computer -->
 - **`computer` (macOS / Linux / Windows)**: Use for native desktop apps, simulators, and OS dialogs instead of AppleScript or `screencapture`. Prefer background semantic AX → native menu bar / shortcuts → screenshot + pixel click. On macOS permission denials, open `Privacy_Accessibility` / `Privacy_ScreenCapture` via `computer.apps.open(...)` and remind the user to `Cmd+Q` restart Antigravity.

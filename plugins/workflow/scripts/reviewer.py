@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import functools
 import json
 import locale
 import os
@@ -48,7 +49,7 @@ BASE_ISOLATION_FLAGS = (
     "--ignore-user-config",
     "--ignore-rules",
     "-c",
-    "memories.use_memories=false",
+    'approval_policy="never"',
     "-c",
     "memories.generate_memories=false",
     "--disable",
@@ -64,6 +65,26 @@ BASE_ISOLATION_FLAGS = (
     "--enable",
     "skip_host_skill_discovery",
 )
+
+
+@functools.lru_cache(maxsize=4)
+def _codex_exec_flags(codex_bin: str) -> frozenset[str]:
+    try:
+        proc = subprocess.run(
+            [codex_bin, "exec", "--help"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+        help_text = proc.stdout + "\n" + proc.stderr
+    except Exception:
+        return frozenset()
+    return frozenset(flag for flag in ("--effort", "--no-read-memories") if flag in help_text)
 
 
 def _parse_optional_timeout(env_name: str, default: float | None = None) -> float | None:
@@ -243,21 +264,24 @@ def build_codex_cmd(
     resume_session_id: str | None = None,
 ) -> list[str]:
     cfg = config or resolve_reviewer_config()
+    supported = _codex_exec_flags(cfg.codex_bin)
+    effort_val = effort or cfg.effort
     cmd = [cfg.codex_bin, "exec"]
     if resume_session_id:
         cmd.append("resume")
-    cmd.extend(
-        [
-            "-m",
-            cfg.model,
-            "-c",
-            f'model_reasoning_effort="{effort or cfg.effort}"',
-        ]
-    )
+    cmd.extend(["-m", cfg.model])
+    if "--effort" in supported:
+        cmd.extend(["--effort", effort_val])
+    else:
+        cmd.extend(["-c", f'model_reasoning_effort="{effort_val}"'])
     if not resume_session_id:
         cmd.extend(["-s", "read-only"])
         if cwd:
             cmd.extend(["-C", cwd])
+        if "--no-read-memories" in supported:
+            cmd.append("--no-read-memories")
+        else:
+            cmd.extend(["-c", "memories.use_memories=false"])
     cmd.extend(["--skip-git-repo-check", *cfg.isolation_flags(), "--json"])
     if resume_session_id:
         cmd.append(resume_session_id)
@@ -285,10 +309,12 @@ def _resolve_transcript_path(explicit: str | None) -> str | None:
     return str(cand) if cand.is_file() else None
 
 
-def parse_codex_jsonl(stdout: str) -> tuple[str | None, str]:
-    """Extract session/thread ID and fallback assistant reply from `codex exec --json` output."""
+def parse_codex_jsonl(stdout: str) -> tuple[str | None, str, str]:
+    """Extract (session_id, fallback_reply, error_message) from `codex exec --json` output."""
     session_id: str | None = None
-    last_message = ""
+    final_message = ""
+    commentary_message = ""
+    error_message = ""
     for raw_line in stdout.splitlines():
         raw_line = raw_line.strip()
         if not raw_line.startswith("{"):
@@ -307,12 +333,27 @@ def parse_codex_jsonl(stdout: str) -> tuple[str | None, str]:
                 val = ev["thread"].get("id")
                 if isinstance(val, str) and val:
                     session_id = val
+        ev_type = ev.get("type")
+        if ev_type == "error":
+            msg = ev.get("message")
+            if isinstance(msg, str) and msg.strip():
+                error_message = msg.strip()
+        elif ev_type == "turn.failed":
+            err_obj = ev.get("error")
+            if isinstance(err_obj, dict):
+                msg = err_obj.get("message")
+                if isinstance(msg, str) and msg.strip():
+                    error_message = msg.strip()
         item = ev.get("item")
         if isinstance(item, dict) and item.get("type") in ("agent_message", "message"):
             text = item.get("text")
             if isinstance(text, str) and text.strip():
-                last_message = text
-    return session_id, last_message
+                if item.get("phase") == "commentary":
+                    commentary_message = text
+                else:
+                    final_message = text
+    reply = final_message or ("" if error_message else commentary_message)
+    return session_id, reply, error_message
 
 
 def run_codex(
@@ -378,7 +419,7 @@ def run_codex(
             proc.communicate()
             raise
 
-        session_id, fallback_reply = parse_codex_jsonl(stdout)
+        session_id, fallback_reply, jsonl_error = parse_codex_jsonl(stdout)
         reply = ""
         try:
             reply = Path(out_path).read_text(encoding="utf-8", errors="replace").strip()
@@ -388,7 +429,17 @@ def run_codex(
             reply = fallback_reply.strip()
 
         if proc.returncode != 0 and not reply:
-            err_detail = (stderr or stdout).strip()[-2000:]
+            parts: list[str] = []
+            if jsonl_error:
+                parts.append(jsonl_error)
+            clean_stderr = stderr.strip()
+            if clean_stderr and clean_stderr not in jsonl_error:
+                parts.append(clean_stderr)
+            if not parts:
+                clean_stdout = stdout.strip()
+                if clean_stdout:
+                    parts.append(clean_stdout)
+            err_detail = "\n".join(parts)[-2000:]
             raise RuntimeError(f"codex exited with code {proc.returncode}: {err_detail}")
 
         result: dict[str, Any] = {

@@ -1,22 +1,30 @@
 #!/usr/bin/env python3
 """Zero-dependency CLI wrapper for an independent read-only Codex reviewer.
 
-Designed to run as an Antigravity background command (`run_command` with
-WaitMsBeforeAsync=500) so Antigravity natively wakes the main agent on exit
-and supports cancellation via `manage_task(kill)`.
+Each invocation runs `codex exec` inside a detached background worker job and
+waits up to a configurable wait slice (default 240s / 4 minutes). When run via
+`run_command(..., WaitMsBeforeAsync=500)`, Antigravity wakes the main agent
+automatically once the review completes or the wait slice elapses (returning
+`status: running` + `job_id` so the caller can continue with
+`agy-reviewer wait <job_id>` or abort with `agy-reviewer cancel <job_id>`).
 """
 
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import locale
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,6 +40,10 @@ TRANSCRIPT_SCRIPT = Path(__file__).resolve().parent / "transcript.py"
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "agents" / "reviewer.md"
 _DEFAULT_MODEL = "gpt-6.2-sol"
 _DEFAULT_EFFORT = "medium"
+_DEFAULT_WAIT_SECONDS = 240.0
+_POLL_INTERVAL_SECONDS = 0.25
+_JOB_TTL_SECONDS = 24 * 3600
+_JOB_ID_RE = re.compile(r"^[a-f0-9]{12}$")
 BASE_ISOLATION_FLAGS = (
     "--ignore-user-config",
     "--ignore-rules",
@@ -55,7 +67,7 @@ BASE_ISOLATION_FLAGS = (
 
 
 def _parse_optional_timeout(env_name: str, default: float | None = None) -> float | None:
-    raw = os.environ.get(env_name, "").strip()
+    raw = env_str(env_name)
     if not raw:
         return default
     try:
@@ -63,6 +75,93 @@ def _parse_optional_timeout(env_name: str, default: float | None = None) -> floa
     except ValueError:
         return default
     return val if val > 0 else None
+
+
+def _parse_wait_seconds(raw: str | int | float | None, default: float = _DEFAULT_WAIT_SECONDS) -> float:
+    if raw is None:
+        return default
+    if isinstance(raw, str):
+        raw = raw.strip()
+        if not raw:
+            return default
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(0.0, val)
+
+
+def _jobs_root() -> Path:
+    suffix = f"-{os.getuid()}" if hasattr(os, "getuid") else ""
+    return Path(tempfile.gettempdir()) / f"agy-reviewer-jobs{suffix}"
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+    data = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(data)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        return loaded if isinstance(loaded, dict) else None
+    except Exception:
+        return None
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        SYNCHRONIZE = 0x00100000
+        WAIT_TIMEOUT = 0x00000102
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+        if not handle:
+            return False
+        try:
+            return kernel32.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _signal_pid_tree(pid: int, sig: int) -> None:
+    if pid <= 0:
+        return
+    try:
+        if os.name != "nt":
+            os.killpg(pid, sig)
+        else:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+    except OSError:
+        if os.name != "nt":
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
 
 
 @dataclass(frozen=True)
@@ -75,6 +174,7 @@ class ReviewerConfig:
     wire_api: str
     model_catalog_json: str
     timeout: float | None
+    wait_seconds: float
 
     def isolation_flags(self) -> list[str]:
         flags = list(BASE_ISOLATION_FLAGS)
@@ -118,6 +218,10 @@ class ReviewerConfig:
 def resolve_reviewer_config(cfg: dict[str, Any] | None = None) -> ReviewerConfig:
     if cfg is None:
         cfg = load_workflow_config()
+    raw_wait = env_str("REVIEWER_WAIT_SECONDS")
+    if not raw_wait:
+        cfg_wait = cfg.get("reviewer_wait_seconds")
+        raw_wait = str(cfg_wait).strip() if cfg_wait is not None else ""
     return ReviewerConfig(
         codex_bin=resolve_codex_bin(),
         model=cfg_str(cfg, "REVIEWER_MODEL", "reviewer_model", _DEFAULT_MODEL),
@@ -127,6 +231,7 @@ def resolve_reviewer_config(cfg: dict[str, Any] | None = None) -> ReviewerConfig
         wire_api=cfg_str(cfg, "REVIEWER_WIRE_API", "reviewer_wire_api", "responses"),
         model_catalog_json=cfg_str(cfg, "REVIEWER_MODEL_CATALOG_JSON", "reviewer_model_catalog_json", ""),
         timeout=_parse_optional_timeout("REVIEWER_TIMEOUT_SECONDS", None),
+        wait_seconds=_parse_wait_seconds(raw_wait, _DEFAULT_WAIT_SECONDS),
     )
 
 
@@ -210,26 +315,6 @@ def parse_codex_jsonl(stdout: str) -> tuple[str | None, str]:
     return session_id, last_message
 
 
-def _kill_proc_group(proc: subprocess.Popen[str], sig: int) -> None:
-    if proc.poll() is not None:
-        return
-    try:
-        if os.name != "nt":
-            os.killpg(proc.pid, sig)
-        else:
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-    except OSError:
-        try:
-            proc.kill()
-        except OSError:
-            pass
-
-
 def run_codex(
     cmd: list[str],
     prompt: str,
@@ -237,6 +322,7 @@ def run_codex(
     timeout: float | None = None,
     *,
     config: ReviewerConfig | None = None,
+    same_process_group: bool = False,
 ) -> dict[str, Any]:
     cfg = config or resolve_reviewer_config()
     effective_timeout = timeout if timeout is not None else cfg.timeout
@@ -246,13 +332,24 @@ def run_codex(
     proc: subprocess.Popen[str] | None = None
     sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
 
+    def _stop_proc(sig: int) -> None:
+        if proc is None or proc.poll() is not None:
+            return
+        if same_process_group and os.name != "nt":
+            try:
+                proc.send_signal(sig)
+            except OSError:
+                pass
+        else:
+            _signal_pid_tree(proc.pid, sig)
+
     def _on_signal(signum: int, _frame: Any) -> None:
-        if proc is not None:
-            _kill_proc_group(proc, signal.SIGTERM)
+        if proc is not None and proc.poll() is None:
+            _stop_proc(signal.SIGTERM)
             try:
                 proc.wait(timeout=1.5)
             except subprocess.TimeoutExpired:
-                _kill_proc_group(proc, sigkill)
+                _stop_proc(sigkill)
         raise SystemExit(128 + signum)
 
     prev_term = signal.signal(signal.SIGTERM, _on_signal)
@@ -260,22 +357,24 @@ def run_codex(
     try:
         json_idx = cmd.index("--json") + 1
         full_cmd = cmd[:json_idx] + ["-o", out_path] + cmd[json_idx:]
-        proc = subprocess.Popen(
-            full_cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=cfg.subprocess_env(),
-            cwd=cwd,
-            start_new_session=(os.name != "nt"),
-        )
+        popen_kwargs: dict[str, Any] = {
+            "stdin": subprocess.PIPE,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "env": cfg.subprocess_env(),
+            "cwd": cwd,
+            "start_new_session": (os.name != "nt" and not same_process_group),
+        }
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.Popen(full_cmd, **popen_kwargs)
         try:
             stdout, stderr = proc.communicate(input=prompt, timeout=effective_timeout)
         except subprocess.TimeoutExpired:
-            _kill_proc_group(proc, sigkill)
+            _stop_proc(sigkill)
             proc.communicate()
             raise
 
@@ -306,6 +405,318 @@ def run_codex(
             os.unlink(out_path)
         except OSError:
             pass
+
+
+@dataclass(frozen=True)
+class ReviewJob:
+    """File-backed detached Codex review job owning its temp directory lifecycle."""
+
+    job_id: str
+    job_dir: Path
+
+    @property
+    def request_path(self) -> Path:
+        return self.job_dir / "request.json"
+
+    @property
+    def pid_path(self) -> Path:
+        return self.job_dir / "pid.json"
+
+    @property
+    def result_path(self) -> Path:
+        return self.job_dir / "result.json"
+
+    @property
+    def cancelled_path(self) -> Path:
+        return self.job_dir / "cancelled"
+
+    @property
+    def log_path(self) -> Path:
+        return self.job_dir / "worker.log"
+
+    @classmethod
+    def _ensure_root(cls) -> Path:
+        root = _jobs_root()
+        root.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            try:
+                os.chmod(root, 0o700)
+            except OSError:
+                pass
+        return root
+
+    @classmethod
+    def prune_stale(cls) -> None:
+        root = _jobs_root()
+        if not root.is_dir():
+            return
+        cutoff = time.time() - _JOB_TTL_SECONDS
+        try:
+            entries = list(root.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            if not entry.is_dir() or not _JOB_ID_RE.match(entry.name):
+                continue
+            try:
+                mtime = entry.stat().st_mtime
+                result_file = entry / "result.json"
+                if result_file.exists():
+                    mtime = max(mtime, result_file.stat().st_mtime)
+                if mtime >= cutoff:
+                    continue
+                job = cls(entry.name, entry)
+                if not result_file.exists() and job.is_worker_alive():
+                    continue
+                shutil.rmtree(entry, ignore_errors=True)
+            except OSError:
+                continue
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        prompt: str,
+        effort: str,
+        cwd: str | None = None,
+        resume_session_id: str | None = None,
+    ) -> ReviewJob:
+        cls.prune_stale()
+        root = cls._ensure_root()
+        job_id = uuid.uuid4().hex[:12]
+        job_dir = root / job_id
+        job_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
+        if os.name != "nt":
+            try:
+                os.chmod(job_dir, 0o700)
+            except OSError:
+                pass
+        job = cls(job_id=job_id, job_dir=job_dir)
+        _atomic_write_json(
+            job.request_path,
+            {
+                "job_id": job_id,
+                "cwd": cwd,
+                "effort": effort,
+                "resume_session_id": resume_session_id,
+                "prompt": prompt,
+                "started_at": time.time(),
+            },
+        )
+        return job
+
+    @classmethod
+    def open(cls, job_id: str) -> ReviewJob:
+        clean = job_id.strip()
+        if not _JOB_ID_RE.match(clean):
+            raise ValueError(f"Invalid job_id: {job_id!r}")
+        job_dir = _jobs_root() / clean
+        if not job_dir.is_dir() or not (job_dir / "request.json").is_file():
+            raise ValueError(f"Unknown or expired job_id: {clean}")
+        return cls(job_id=clean, job_dir=job_dir)
+
+    @classmethod
+    def from_dir(cls, job_dir: Path) -> ReviewJob:
+        resolved = job_dir.resolve()
+        if not resolved.is_dir() or not (resolved / "request.json").is_file():
+            raise ValueError(f"Invalid job directory: {job_dir}")
+        return cls(job_id=resolved.name, job_dir=resolved)
+
+    def started_at(self) -> float:
+        req = _read_json(self.request_path) or {}
+        val = req.get("started_at")
+        return float(val) if isinstance(val, (int, float)) else time.time()
+
+    def elapsed_seconds(self) -> int:
+        return max(0, int(round(time.time() - self.started_at())))
+
+    def worker_pid(self) -> int:
+        data = _read_json(self.pid_path) or {}
+        pid = data.get("worker_pid")
+        return int(pid) if isinstance(pid, int) and pid > 0 else 0
+
+    def is_worker_alive(self, proc: subprocess.Popen[bytes] | None = None) -> bool:
+        if proc is not None:
+            return proc.poll() is None
+        pid = self.worker_pid()
+        return _pid_alive(pid) if pid > 0 else False
+
+    def read_result(self) -> dict[str, Any] | None:
+        return _read_json(self.result_path)
+
+    def spawn(self) -> subprocess.Popen[bytes]:
+        script = str(Path(__file__).resolve())
+        cmd = [sys.executable, "-X", "utf8", script, "_worker", str(self.job_dir)] if os.name == "nt" else [
+            sys.executable,
+            script,
+            "_worker",
+            str(self.job_dir),
+        ]
+        popen_kwargs: dict[str, Any] = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "close_fds": True,
+        }
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = (
+                getattr(subprocess, "DETACHED_PROCESS", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            )
+        else:
+            popen_kwargs["start_new_session"] = True
+
+        with open(self.log_path, "ab") as log_fh:
+            popen_kwargs["stderr"] = log_fh
+            proc = subprocess.Popen(cmd, **popen_kwargs)
+
+        _atomic_write_json(
+            self.pid_path,
+            {
+                "worker_pid": proc.pid,
+                "started_at": self.started_at(),
+            },
+        )
+        return proc
+
+    def running_payload(self) -> dict[str, Any]:
+        elapsed = self.elapsed_seconds()
+        return {
+            "status": "running",
+            "job_id": self.job_id,
+            "elapsed_seconds": elapsed,
+            "message": (
+                f"Reviewer job {self.job_id} is still running ({elapsed}s elapsed). "
+                f"Run `agy-reviewer wait {self.job_id}` to keep waiting, "
+                f"or `agy-reviewer cancel {self.job_id}` to abort."
+            ),
+        }
+
+    def wait(self, wait_seconds: float, *, proc: subprocess.Popen[bytes] | None = None) -> dict[str, Any]:
+        existing = self.read_result()
+        if existing is not None:
+            return existing
+
+        deadline = time.monotonic() + max(0.0, wait_seconds)
+        interrupted_sig: list[int] = []
+
+        def _on_signal(signum: int, _frame: Any) -> None:
+            interrupted_sig.append(signum)
+
+        prev_term = signal.signal(signal.SIGTERM, _on_signal)
+        prev_int = signal.signal(signal.SIGINT, _on_signal)
+        try:
+            while True:
+                existing = self.read_result()
+                if existing is not None:
+                    return existing
+                if interrupted_sig:
+                    payload = self.running_payload()
+                    payload["_exit_code"] = 128 + interrupted_sig[0]
+                    return payload
+                if not self.is_worker_alive(proc):
+                    # Re-check once after worker exit to avoid racing atomic result write.
+                    existing = self.read_result()
+                    if existing is not None:
+                        return existing
+                    if self.cancelled_path.exists():
+                        return {"status": "cancelled", "job_id": self.job_id}
+                    log_tail = ""
+                    try:
+                        log_tail = self.log_path.read_text(encoding="utf-8", errors="replace").strip()[-1500:]
+                    except OSError:
+                        pass
+                    detail = f": {log_tail}" if log_tail else ""
+                    return {
+                        "status": "failed",
+                        "job_id": self.job_id,
+                        "error": f"Reviewer background worker exited unexpectedly without producing a result{detail}",
+                    }
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return self.running_payload()
+                time.sleep(min(_POLL_INTERVAL_SECONDS, remaining))
+        finally:
+            signal.signal(signal.SIGTERM, prev_term)
+            signal.signal(signal.SIGINT, prev_int)
+
+    def cancel(self) -> dict[str, Any]:
+        existing = self.read_result()
+        if existing is not None:
+            return {
+                "status": "already_finished",
+                "job_id": self.job_id,
+                "final_status": existing.get("status") or "completed",
+            }
+        self.cancelled_path.touch(exist_ok=True)
+        pid = self.worker_pid()
+        sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+        if pid > 0 and _pid_alive(pid):
+            _signal_pid_tree(pid, signal.SIGTERM)
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline and _pid_alive(pid):
+                time.sleep(0.05)
+            if _pid_alive(pid):
+                _signal_pid_tree(pid, sigkill)
+        existing = self.read_result()
+        if existing is not None:
+            return {
+                "status": "already_finished",
+                "job_id": self.job_id,
+                "final_status": existing.get("status") or "completed",
+            }
+        res = {"status": "cancelled", "job_id": self.job_id}
+        _atomic_write_json(self.result_path, res)
+        return res
+
+    def run_worker(self) -> int:
+        req = _read_json(self.request_path)
+        if not req:
+            _atomic_write_json(
+                self.result_path,
+                {"status": "failed", "job_id": self.job_id, "error": "Missing or invalid request.json"},
+            )
+            return 1
+        try:
+            cfg = resolve_reviewer_config()
+            effort = str(req.get("effort") or cfg.effort)
+            cwd = req.get("cwd")
+            resume_session_id = req.get("resume_session_id")
+            prompt = str(req.get("prompt") or "")
+
+            cmd = build_codex_cmd(
+                config=cfg,
+                effort=effort,
+                cwd=cwd if isinstance(cwd, str) else None,
+                resume_session_id=resume_session_id if isinstance(resume_session_id, str) else None,
+            )
+            res = run_codex(
+                cmd,
+                prompt,
+                cwd=cwd if isinstance(cwd, str) else None,
+                config=cfg,
+                same_process_group=True,
+            )
+            if resume_session_id and not res.get("session_id"):
+                res["session_id"] = resume_session_id
+            res["status"] = "completed"
+            res["job_id"] = self.job_id
+            res["model"] = cfg.model
+            res["effort"] = effort
+            if not self.cancelled_path.exists():
+                _atomic_write_json(self.result_path, res)
+            return 0
+        except BaseException as exc:
+            if not self.cancelled_path.exists() and not self.result_path.exists():
+                _atomic_write_json(
+                    self.result_path,
+                    {
+                        "status": "failed",
+                        "job_id": self.job_id,
+                        "error": str(exc) or exc.__class__.__name__,
+                    },
+                )
+            return 1
 
 
 def _decode_stdin_bytes(raw: bytes) -> str:
@@ -343,6 +754,10 @@ def _read_stdin_text(label: str) -> str:
     raise ValueError(f"{label} is required on stdin (e.g. {hint}).")
 
 
+def _effective_wait_seconds(cli_value: float | None, cfg: ReviewerConfig) -> float:
+    return cfg.wait_seconds if cli_value is None else max(0.0, cli_value)
+
+
 def cmd_start(ns: argparse.Namespace) -> dict[str, Any]:
     cwd = os.path.abspath(os.path.expanduser(ns.cwd or "."))
     if not Path(cwd).is_dir():
@@ -367,11 +782,9 @@ def cmd_start(ns: argparse.Namespace) -> dict[str, Any]:
     sections.append(f"<assignment_packet>\n{packet}\n</assignment_packet>")
     full_prompt = "\n\n".join(sections)
 
-    cmd = build_codex_cmd(config=cfg, effort=effort, cwd=cwd)
-    res = run_codex(cmd, full_prompt, cwd=cwd, config=cfg)
-    res["model"] = cfg.model
-    res["effort"] = effort
-    return res
+    job = ReviewJob.create(prompt=full_prompt, effort=effort, cwd=cwd)
+    proc = job.spawn()
+    return job.wait(_effective_wait_seconds(ns.wait_seconds, cfg), proc=proc)
 
 
 def cmd_resume(ns: argparse.Namespace) -> dict[str, Any]:
@@ -382,16 +795,40 @@ def cmd_resume(ns: argparse.Namespace) -> dict[str, Any]:
     cfg = resolve_reviewer_config()
     effort = ns.effort or cfg.effort
 
-    cmd = build_codex_cmd(config=cfg, effort=effort, resume_session_id=session_id)
-    res = run_codex(cmd, message, config=cfg)
-    if not res.get("session_id"):
-        res["session_id"] = session_id
-    res["model"] = cfg.model
-    res["effort"] = effort
-    return res
+    job = ReviewJob.create(prompt=message, effort=effort, resume_session_id=session_id)
+    proc = job.spawn()
+    return job.wait(_effective_wait_seconds(ns.wait_seconds, cfg), proc=proc)
+
+
+def cmd_wait(ns: argparse.Namespace) -> dict[str, Any]:
+    cfg = resolve_reviewer_config()
+    job = ReviewJob.open(ns.job_id)
+    return job.wait(_effective_wait_seconds(ns.wait_seconds, cfg))
+
+
+def cmd_cancel(ns: argparse.Namespace) -> dict[str, Any]:
+    job = ReviewJob.open(ns.job_id)
+    return job.cancel()
 
 
 def _format_output(res: dict[str, Any]) -> str:
+    status = res.get("status")
+    if status == "running":
+        return (
+            f"status: running\n"
+            f"job_id: {res.get('job_id') or ''}\n"
+            f"elapsed_seconds: {res.get('elapsed_seconds', 0)}\n"
+            f"---\n"
+            f"{res.get('message') or ''}"
+        )
+    if status == "cancelled":
+        return f"status: cancelled\njob_id: {res.get('job_id') or ''}"
+    if status == "already_finished":
+        return (
+            f"status: already_finished\n"
+            f"job_id: {res.get('job_id') or ''}\n"
+            f"final_status: {res.get('final_status') or 'completed'}"
+        )
     header = [
         f"session_id: {res.get('session_id') or ''}",
         f"model: {res.get('model')} (effort: {res.get('effort')})",
@@ -404,22 +841,66 @@ def _format_output(res: dict[str, Any]) -> str:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="agy-reviewer",
-        description="Independent read-only Codex technical reviewer (reads packet/message from stdin).",
+        description=(
+            "Independent read-only Codex technical reviewer (reads packet/message from stdin). "
+            "Also supports `agy-reviewer wait <job_id> [-w sec]` and `agy-reviewer cancel <job_id>`."
+        ),
     )
     p.add_argument("-r", "--resume", help="Resume an existing reviewer session by session_id.")
     p.add_argument("-m", "--mode", choices=["design", "review", "triage"], help="Optional mode hint.")
     p.add_argument("-t", "--transcript", help="Optional path to current transcript.jsonl for raw user intent.")
     p.add_argument("-e", "--effort", choices=["low", "medium", "high", "xhigh", "max"], help="Reasoning effort.")
+    p.add_argument(
+        "-w",
+        "--wait-seconds",
+        type=float,
+        default=None,
+        help=f"Seconds to wait before returning running job_id (default: {int(_DEFAULT_WAIT_SECONDS)}s; 0 returns immediately).",
+    )
     p.add_argument("--cwd", default=".", help="Working directory to inspect (defaults to '.').")
     return p
 
 
+def _build_wait_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="agy-reviewer wait", description="Wait for a running reviewer job.")
+    p.add_argument("job_id", help="The job_id returned when a review exceeded its wait slice.")
+    p.add_argument(
+        "-w",
+        "--wait-seconds",
+        type=float,
+        default=None,
+        help=f"Seconds to wait before returning running status again (default: {int(_DEFAULT_WAIT_SECONDS)}s).",
+    )
+    return p
+
+
+def _build_cancel_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="agy-reviewer cancel", description="Cancel a running reviewer job.")
+    p.add_argument("job_id", help="The job_id to abort.")
+    return p
+
+
 def main(argv: list[str] | None = None) -> int:
-    ns = build_parser().parse_args(argv)
+    args = list(sys.argv[1:] if argv is None else argv)
     try:
-        res = cmd_resume(ns) if ns.resume else cmd_start(ns)
+        if args and args[0] == "_worker":
+            if len(args) != 2:
+                raise ValueError("_worker requires <job_dir>.")
+            return ReviewJob.from_dir(Path(args[1])).run_worker()
+        if args and args[0] == "wait":
+            res = cmd_wait(_build_wait_parser().parse_args(args[1:]))
+        elif args and args[0] == "cancel":
+            res = cmd_cancel(_build_cancel_parser().parse_args(args[1:]))
+        else:
+            ns = build_parser().parse_args(args)
+            res = cmd_resume(ns) if ns.resume else cmd_start(ns)
+
+        if res.get("status") == "failed":
+            sys.stderr.write(f"Error: {res.get('error') or 'reviewer failed'}\n")
+            return 1
         sys.stdout.write(_format_output(res) + "\n")
-        return 0
+        sys.stdout.flush()
+        return int(res.get("_exit_code", 0))
     except Exception as exc:
         sys.stderr.write(f"Error: {exc}\n")
         return 1

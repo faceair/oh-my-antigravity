@@ -73,6 +73,7 @@ REVIEWER_CMD_RE = re.compile(
 )
 TASK_ID_RE = re.compile(r"\btask id:\s*(\S+)", re.IGNORECASE)
 NON_REVIEW_MODE_RE = re.compile(r"(?:^|\s)(?:-m|--mode)(?:\s+|=)(?:design|triage)\b")
+REVIEWER_CONTROL_SUBCMD_RE = re.compile(r"\bagy-reviewer(?:\.cmd|\.py)?\s+(?:wait|cancel)\b")
 
 
 def _tool_name(tc: dict[str, Any]) -> str:
@@ -184,7 +185,11 @@ def _earlier_reviewer_summary(rows: list[dict[str, Any]], up_to_step: int) -> st
                 args = parse_tool_args(tc.get("args") or tc.get("arguments"))
                 cmd = str(args.get("CommandLine") or "")
                 inv_line = next((ln for ln in cmd.splitlines() if "agy-reviewer" in ln), "")
-                if REVIEWER_CMD_RE.search(cmd) and not NON_REVIEW_MODE_RE.search(inv_line):
+                if (
+                    REVIEWER_CMD_RE.search(cmd)
+                    and not NON_REVIEW_MODE_RE.search(inv_line)
+                    and not REVIEWER_CONTROL_SUBCMD_RE.search(inv_line)
+                ):
                     count += 1
                     latest_step = step
                     latest_kind = "agy-reviewer"

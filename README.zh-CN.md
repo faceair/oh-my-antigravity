@@ -213,6 +213,7 @@ flowchart LR
 ```bash
 export REVIEWER_MODEL="gpt-6.2-sol"         # 改为你本地 Codex 账号支持的模型名
 export REVIEWER_EFFORT="medium"             # low | medium | high | xhigh | max
+export REVIEWER_WAIT_SECONDS="240"          # 单次等待上限秒数，超时返回 job_id 可继续 wait（默认 240）
 
 # 可选：Stop-Time Goal & Delivery Audit 开关与参数
 export WORKFLOW_GOAL_AUDIT="true"           # 设为 false/0 可关闭

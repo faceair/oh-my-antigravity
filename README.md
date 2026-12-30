@@ -213,6 +213,7 @@ flowchart LR
 ```bash
 export REVIEWER_MODEL="gpt-6.2-sol"         # model available on your Codex account
 export REVIEWER_EFFORT="medium"             # low | medium | high | xhigh | max
+export REVIEWER_WAIT_SECONDS="240"          # seconds to wait before returning running job_id (default: 240)
 
 # Optional: Stop-time Goal & Delivery Audit controls
 export WORKFLOW_GOAL_AUDIT="true"           # set to false/0 to disable
